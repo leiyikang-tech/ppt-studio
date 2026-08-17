@@ -17,8 +17,9 @@ classifiers = [
     "Operating System :: OS Independent",
     "Topic :: Office/Business :: Office Suites",
 ]
+
 # 核心 MCP 层 100% stdlib-only；Pillow/numpy 仅用于 image_decompose / render_geometry_gate /
-# measure_blueprint / engine_host.embed_pic 等「进函数级」可选路径，故列为 optional-dependencies 而非硬依赖。
+# measure_blueprint / engine_host.embed_pic 等函数级可选路径，故列为 optional-dependencies 而非硬依赖。
 dependencies = []
 
 [project.optional-dependencies]
@@ -27,5 +28,16 @@ decompose = ["Pillow>=9.0", "numpy>=1.22"]
 # 完整能力（含蓝图测量、SVG 栅格化、渲染门控）
 full = ["Pillow>=9.0", "numpy>=1.22"]
 
-# MCP server 均以 `python scripts/mcp_<domain>.py` 独立启动；本包仅为版本化分发的元数据载体。
-# scripts/ 为扁平模块目录（测试用 importlib 动态加载，运行时以子进程调用），不作为可 import 包安装。
+[project.scripts]
+# 健康检查 CLI：`ppt-studio` 校验所有 MCP server 模块可加载并报告工具数
+ppt-studio = "ppt_studio.cli:main"
+
+# MCP server 均以 `python scripts/mcp_<domain>.py` 独立启动；本包仅起元数据 + 健康检查 CLI 作用。
+# scripts/ 为扁平模块目录（测试用 importlib 动态加载、运行时以子进程调用），不作为可 import 包安装，
+# 但随包分发（package-data）以便健康检查 CLI 在工作目录外也能定位它们。
+[tool.setuptools]
+packages = ["ppt_studio"]
+py-modules = []
+
+[tool.setuptools.package-data]
+ppt_studio = []

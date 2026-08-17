@@ -50,6 +50,9 @@ python scripts/test_validate_pptx.py        # CyberPPT 基地验证器测试
 # 可选能力（图像分解 / 渲染几何门控需要 Pillow + numpy）
 pip install -e ".[decompose]"               # 或 .[full]
 
+# 健康检查 CLI（校验 11 个 MCP server 模块可加载并报告工具数）
+ppt-studio
+
 # 全量测试
 python -m unittest discover -s scripts -p "test_*.py" -v
 ```

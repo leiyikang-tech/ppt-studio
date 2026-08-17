@@ -2,6 +2,11 @@
 __pycache__/
 *.py[cod]
 
+# Packaging artifacts
+*.egg-info/
+dist/
+build/
+
 # Virtual environments
 .venv/
 venv/
