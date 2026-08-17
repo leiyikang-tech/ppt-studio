@@ -36,8 +36,7 @@ ppt-studio = "ppt_studio.cli:main"
 # scripts/ 为扁平模块目录（测试用 importlib 动态加载、运行时以子进程调用），不作为可 import 包安装，
 # 但随包分发（package-data）以便健康检查 CLI 在工作目录外也能定位它们。
 [tool.setuptools]
-packages = ["ppt_studio"]
-py-modules = []
+packages = ["ppt_studio", "scripts"]
 
 [tool.setuptools.package-data]
 ppt_studio = []
