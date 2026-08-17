@@ -26,6 +26,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import mcp_common as common
+
 import engine_host as eh
 import svg_pptx_editable as svgpptx
 
@@ -163,17 +165,8 @@ TOOLS = {
 }
 
 
-def _report(passed: bool, capability: str, detail: dict) -> dict:
-    return {"schema": SCHEMA, "capability": capability, "passed": passed, "detail": detail or {}}
-
-
-def _safe(fn):
-    def wrapper(args: dict) -> dict:
-        try:
-            return fn(args)
-        except (ValueError, KeyError, TypeError, json.JSONDecodeError, OSError) as exc:
-            return _report(False, fn.__name__, {"error": str(exc)})
-    return wrapper
+_report = common.make_report(SCHEMA)
+_safe = common.make_safe(SCHEMA)
 
 
 def _drawio_xml(title: str, cells: list) -> str:
@@ -392,7 +385,7 @@ def _tool_render_diagram(args: dict) -> dict:
 def _render_graphviz(src: str) -> str:
     """用 graphviz dot 把 DOT 源码渲染为真实 SVG。"""
     import subprocess
-    proc = subprocess.run(["dot", "-Tsvg"], input=src.encode("utf-8"), capture_output=True)
+    proc = subprocess.run(["dot", "-Tsvg"], input=src.encode("utf-8"), capture_output=True, timeout=120)
     if proc.returncode != 0:
         raise ValueError(proc.stderr.decode("utf-8", "ignore").strip()[:200])
     return proc.stdout.decode("utf-8", "ignore")
@@ -418,7 +411,7 @@ def _tool_render_generic(cap, engine):
         if engine == "graphviz":
             if not shutil.which("dot"):
                 return _report(False, cap, {"engine": "graphviz", "install": "install graphviz (apt-get install graphviz)", "needs_engine": True})
-            proc = subprocess.run(["dot", "-Tsvg", "-o", str(p)], input=src.encode("utf-8"), capture_output=True)
+            proc = subprocess.run(["dot", "-Tsvg", "-o", str(p)], input=src.encode("utf-8"), capture_output=True, timeout=120)
             return _report(proc.returncode == 0, cap, {**detail, "renderer": "graphviz-dot", "real_svg": proc.returncode == 0, "output": str(p), "error": proc.stderr.decode("utf-8", "ignore")[:200] if proc.returncode else None})
         if engine == "plantuml":
             jar = shutil.which("plantuml") or _find_plantuml_jar()
@@ -474,6 +467,7 @@ def _tool_cloud_diagram(args: dict) -> dict:
         return _report(False, "CAP-DG-013", {"engine": "diagrams", "install": req["install"], "needs_engine": True})
     import diagrams
     detail = {"provider": provider, "engine": "diagrams"}
+    render_error = None
     if out:
         dest = str(Path(out).with_suffix(""))
         try:
@@ -490,7 +484,9 @@ def _tool_cloud_diagram(args: dict) -> dict:
             p = Path(dest + ".png")
             detail.update({"output": str(p), "real_png": p.exists(), "bytes": p.stat().st_size if p.exists() else 0})
         except Exception as e:  # noqa: BLE001
-            detail.update({"real_png": False, "render_error": str(e)})
+            render_error = str(e)
+    if render_error:
+        return _report(False, "CAP-DG-013", {**detail, "real_png": False, "render_error": render_error})
     return _report(True, "CAP-DG-013", detail)
 
 
@@ -607,80 +603,23 @@ IMPL = {
 
 
 def cmd_list_tools() -> int:
-    out = [{"name": k, "capability": v["capability"], "description": v["description"], "inputSchema": v["params"]} for k, v in TOOLS.items()]
-    print(json.dumps(out, ensure_ascii=False, indent=2))
-    return 0
+    return common.cmd_list_tools(TOOLS)
 
 
 def cmd_call(tool: str, args_json: str) -> int:
-    if tool not in IMPL:
-        print(json.dumps({"schema": SCHEMA, "error": f"unknown tool: {tool}"}, ensure_ascii=False))
-        return 2
-    try:
-        args = json.loads(args_json) if args_json else {}
-        result = IMPL[tool](args)
-    except (ValueError, json.JSONDecodeError) as exc:
-        result = _report(False, tool, {"error": str(exc)})
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
-
-
-def _json_rpc_send(obj: dict) -> None:
-    print(json.dumps(obj, ensure_ascii=False), flush=True)
+    return common.cmd_call(IMPL, TOOLS, SCHEMA, tool, args_json)
 
 
 def cmd_serve() -> int:
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            req = json.loads(line)
-        except json.JSONDecodeError:
-            _json_rpc_send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-            continue
-        rid = req.get("id")
-        method = req.get("method")
-        if method == "initialize":
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "cyberppt-diagram", "version": "0.1.0"}}})
-        elif method == "tools/list":
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"tools": [{"name": k, "description": v["description"], "inputSchema": v["params"]} for k, v in TOOLS.items()]}})
-        elif method == "tools/call":
-            params = req.get("params", {})
-            name = params.get("name", "")
-            arguments = params.get("arguments", {})
-            try:
-                result = IMPL[name](arguments)
-            except Exception as exc:
-                result = _report(False, name, {"error": str(exc)})
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "isError": not result.get("passed", True)}})
-        elif method == "notifications/initialized":
-            continue
-        else:
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {}})
-    return 0
+    return common.cmd_serve(IMPL, TOOLS, SCHEMA, "cyberppt-diagram")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="CyberPPT Diagram + Mindmap MCP server (stdlib-only).")
-    sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("list-tools", help="print JSON list of tools")
-    call = sub.add_parser("call", help="invoke one tool")
-    call.add_argument("--tool", required=True)
-    call.add_argument("--args", default="{}")
-    sub.add_parser("serve", help="stdio MCP-shape server")
-    return p
+    return common.build_parser("CyberPPT Diagram + Mindmap MCP server (stdlib-only).")
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    if args.command == "list-tools":
-        return cmd_list_tools()
-    if args.command == "call":
-        return cmd_call(args.tool, args.args)
-    if args.command == "serve":
-        return cmd_serve()
-    return 2
+    return common.main(IMPL, TOOLS, SCHEMA, "cyberppt-diagram", argv=argv, description="CyberPPT Diagram + Mindmap MCP server (stdlib-only).")
 
 
 if __name__ == "__main__":

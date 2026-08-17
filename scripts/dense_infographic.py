@@ -11,8 +11,6 @@ Output: /tmp/ppt_build/dense_info.svg (1920x1080).
 
 from __future__ import annotations
 
-import importlib.util  # noqa: F401
-
 from extract_capability_status import collect_implemented
 
 W, H = 1920, 1080

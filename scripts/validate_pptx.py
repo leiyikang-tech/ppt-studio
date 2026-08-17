@@ -277,8 +277,19 @@ def issue(code: str, message: str, *, slide: int | None = None) -> dict[str, Any
     return item
 
 
+def _hardened_parser() -> ET.XMLParser:
+    """ElementTree parser hardened against XXE / entity expansion / DTD."""
+    try:
+        return ET.XMLParser(resolve_entities=False, forbid_dtd=True,
+                            forbid_entities=True)
+    except TypeError:
+        # C accelerator ignores security kwargs; its default parser already
+        # refuses external-entity/DTD loading and entity amplification.
+        return ET.XMLParser()
+
+
 def read_xml(archive: zipfile.ZipFile, name: str) -> ET.Element:
-    return ET.fromstring(archive.read(name))
+    return ET.fromstring(archive.read(name), parser=_hardened_parser())
 
 
 def find_slide_names(archive: zipfile.ZipFile) -> list[str]:
@@ -581,478 +592,461 @@ def delta_exceeds_tolerance(delta: dict[str, Any], tolerance: Any) -> bool:
     return False
 
 
-def validate_manifest_slide(
-    entry: dict[str, Any] | None,
-    metrics: dict[str, Any],
-    slide_number: int,
-    manifest_dir: Path | None = None,
-) -> list[dict[str, Any]]:
-    warnings: list[dict[str, Any]] = []
-    if entry is None:
-        return [
-            issue(
-                "MANIFEST_SLIDE_MISSING",
-                "No slide_manifest.json entry exists for this slide.",
-                slide=slide_number,
-            )
-        ]
-
-    qa = entry.get("qa_expectations") if isinstance(entry.get("qa_expectations"), dict) else {}
-    if qa.get("dual_gate_required") is not True:
+def _validate_content_lock(entry, warnings, slide_number):
+    content_lock = entry.get("slide_content_lock")
+    if not lock_record_is_valid(content_lock):
         warnings.append(
             issue(
-                "MANIFEST_DUAL_GATE_INCOMPLETE",
-                "qa_expectations.dual_gate_required must be true so editability and visual semantics are enforced as co-equal gates.",
+                "CONTENT_LOCK_MISSING",
+                "visual_semantics_required=true requires a frozen slide_content_lock with path, sha256, and locked=true.",
                 slide=slide_number,
             )
         )
-    if qa.get("visual_semantics_required") is not True:
+
+def _validate_component_signature(entry, warnings, slide_number):
+    component_signature = entry.get("blueprint_component_signature")
+    if not lock_record_is_valid(component_signature):
         warnings.append(
             issue(
-                "MANIFEST_DUAL_GATE_INCOMPLETE",
-                "qa_expectations.visual_semantics_required must be true; editable structure cannot substitute for visual-semantic fidelity.",
+                "COMPONENT_SIGNATURE_MISSING",
+                "visual_semantics_required=true requires a frozen blueprint_component_signature with path, sha256, and locked=true.",
+                slide=slide_number,
+            )
+        )
+    elif not isinstance(component_signature.get("components"), list) or not component_signature.get("components"):
+        warnings.append(
+            issue(
+                "COMPONENT_SIGNATURE_INCOMPLETE",
+                "blueprint_component_signature must include a non-empty components array.",
                 slide=slide_number,
             )
         )
     else:
-        content_lock = entry.get("slide_content_lock")
-        if not lock_record_is_valid(content_lock):
-            warnings.append(
-                issue(
-                    "CONTENT_LOCK_MISSING",
-                    "visual_semantics_required=true requires a frozen slide_content_lock with path, sha256, and locked=true.",
-                    slide=slide_number,
-                )
-            )
-
-        component_signature = entry.get("blueprint_component_signature")
-        if not lock_record_is_valid(component_signature):
-            warnings.append(
-                issue(
-                    "COMPONENT_SIGNATURE_MISSING",
-                    "visual_semantics_required=true requires a frozen blueprint_component_signature with path, sha256, and locked=true.",
-                    slide=slide_number,
-                )
-            )
-        elif not isinstance(component_signature.get("components"), list) or not component_signature.get("components"):
-            warnings.append(
-                issue(
-                    "COMPONENT_SIGNATURE_INCOMPLETE",
-                    "blueprint_component_signature must include a non-empty components array.",
-                    slide=slide_number,
-                )
-            )
-        else:
-            for component_index, component in enumerate(component_signature.get("components", []), start=1):
-                if not isinstance(component, dict):
-                    warnings.append(
-                        issue(
-                            "COMPONENT_SIGNATURE_INCOMPLETE",
-                            f"blueprint_component_signature.components[{component_index}] must be an object.",
-                            slide=slide_number,
-                        )
+        for component_index, component in enumerate(component_signature.get("components", []), start=1):
+            if not isinstance(component, dict):
+                warnings.append(
+                    issue(
+                        "COMPONENT_SIGNATURE_INCOMPLETE",
+                        f"blueprint_component_signature.components[{component_index}] must be an object.",
+                        slide=slide_number,
                     )
-                    continue
-                missing_component_fields = []
-                for field in ("id", "type", "priority", "required_subcomponents"):
-                    value = component.get(field)
-                    if field == "required_subcomponents":
-                        if not isinstance(value, list) or not value:
-                            missing_component_fields.append(field)
-                    elif value in (None, "", [], {}):
+                )
+                continue
+            missing_component_fields = []
+            for field in ("id", "type", "priority", "required_subcomponents"):
+                value = component.get(field)
+                if field == "required_subcomponents":
+                    if not isinstance(value, list) or not value:
                         missing_component_fields.append(field)
-                if component.get("priority") not in VISUAL_ELEMENT_PRIORITIES:
-                    missing_component_fields.append("priority")
-                if component.get("must_preserve_type") is not True:
-                    missing_component_fields.append("must_preserve_type")
-                if missing_component_fields:
-                    warnings.append(
-                        issue(
-                            "COMPONENT_SIGNATURE_INCOMPLETE",
-                            f"blueprint_component_signature.components[{component_index}] is missing: {', '.join(sorted(set(missing_component_fields)))}.",
-                            slide=slide_number,
-                        )
+                elif value in (None, "", [], {}):
+                    missing_component_fields.append(field)
+            if component.get("priority") not in VISUAL_ELEMENT_PRIORITIES:
+                missing_component_fields.append("priority")
+            if component.get("must_preserve_type") is not True:
+                missing_component_fields.append("must_preserve_type")
+            if missing_component_fields:
+                warnings.append(
+                    issue(
+                        "COMPONENT_SIGNATURE_INCOMPLETE",
+                        f"blueprint_component_signature.components[{component_index}] is missing: {', '.join(sorted(set(missing_component_fields)))}.",
+                        slide=slide_number,
                     )
-
-        reconstruction_plan = entry.get("blueprint_reconstruction_plan")
-        if not isinstance(reconstruction_plan, dict):
-            warnings.append(
-                issue(
-                    "MANIFEST_BLUEPRINT_RECONSTRUCTION_PLAN_MISSING",
-                    "visual_semantics_required=true requires a blueprint_reconstruction_plan before PPTX generation.",
-                    slide=slide_number,
                 )
+
+def _validate_reconstruction_plan(entry, qa, warnings, slide_number):
+    reconstruction_plan = entry.get("blueprint_reconstruction_plan")
+    if not isinstance(reconstruction_plan, dict):
+        warnings.append(
+            issue(
+                "MANIFEST_BLUEPRINT_RECONSTRUCTION_PLAN_MISSING",
+                "visual_semantics_required=true requires a blueprint_reconstruction_plan before PPTX generation.",
+                slide=slide_number,
             )
-        else:
-            missing_plan_fields = []
-            for field in BLUEPRINT_RECONSTRUCTION_REQUIRED_FIELDS:
-                field_value = reconstruction_plan.get(field)
-                if field == "allowed_visual_assets":
-                    if not isinstance(field_value, list):
-                        missing_plan_fields.append(field)
-                elif field == "complex_visual_scan":
-                    if not isinstance(field_value, dict):
-                        missing_plan_fields.append(field)
-                elif field in {"layout_regions", "anchor_targets", "native_rebuild_targets"}:
-                    if not isinstance(field_value, list) or not field_value:
-                        missing_plan_fields.append(field)
-                elif field_value in (None, "", [], {}):
+        )
+    else:
+        missing_plan_fields = []
+        for field in BLUEPRINT_RECONSTRUCTION_REQUIRED_FIELDS:
+            field_value = reconstruction_plan.get(field)
+            if field == "allowed_visual_assets":
+                if not isinstance(field_value, list):
                     missing_plan_fields.append(field)
-            if missing_plan_fields:
-                warnings.append(
-                    issue(
-                        "MANIFEST_BLUEPRINT_RECONSTRUCTION_PLAN_INCOMPLETE",
-                        f"blueprint_reconstruction_plan is missing: {', '.join(missing_plan_fields)}.",
-                        slide=slide_number,
-                    )
-                )
-            complex_visual_scan = reconstruction_plan.get("complex_visual_scan")
-            if not isinstance(complex_visual_scan, dict):
-                warnings.append(
-                    issue(
-                        "MANIFEST_VISUAL_COMPLEXITY_SCAN_MISSING",
-                        "blueprint_reconstruction_plan requires complex_visual_scan before choosing native-only reconstruction.",
-                        slide=slide_number,
-                    )
-                )
-            else:
-                scan_missing_fields = []
-                if complex_visual_scan.get("completed") is not True:
-                    scan_missing_fields.append("completed")
-                if not isinstance(complex_visual_scan.get("complex_visual_candidates"), list):
-                    scan_missing_fields.append("complex_visual_candidates")
-                if not isinstance(complex_visual_scan.get("triggered_gates"), list):
-                    scan_missing_fields.append("triggered_gates")
-                if "pictures_zero_is_not_goal" not in complex_visual_scan:
-                    scan_missing_fields.append("pictures_zero_is_not_goal")
-                if scan_missing_fields:
-                    warnings.append(
-                        issue(
-                            "MANIFEST_VISUAL_COMPLEXITY_SCAN_INCOMPLETE",
-                            "complex_visual_scan must record completion, complex candidates, triggered gates, and the pictures=0 non-goal assertion.",
-                            slide=slide_number,
-                        )
-                    )
-                if (
-                    complex_visual_scan.get("pictures_zero_is_not_goal") is not True
-                    or qa.get("pictures_zero_goal") is True
-                    or entry.get("pictures_zero_goal") is True
-                    or qa.get("target_pictures") == 0
-                    or entry.get("target_pictures") == 0
-                ):
-                    warnings.append(
-                        issue(
-                            "MANIFEST_PICTURES_ZERO_USED_AS_GOAL",
-                            "pictures=0 is not a third-stage goal and cannot justify avoiding asset, curve, or complex-visual gates.",
-                            slide=slide_number,
-                        )
-                    )
-                candidates = complex_visual_scan.get("complex_visual_candidates")
-                triggered_gates = complex_visual_scan.get("triggered_gates")
-                if (
-                    isinstance(candidates, list)
-                    and isinstance(triggered_gates, list)
-                    and not candidates
-                    and not triggered_gates
-                    and not complex_visual_scan.get("native_only_rationale")
-                ):
-                    warnings.append(
-                        issue(
-                            "MANIFEST_VISUAL_COMPLEXITY_SCAN_INCOMPLETE",
-                            "native-only reconstruction requires a rationale when no complex visual candidates or gates are found.",
-                            slide=slide_number,
-                        )
-                    )
-            visual_element_inventory = entry.get(
-                "visual_element_inventory",
-                reconstruction_plan.get("visual_element_inventory"),
-            )
-            visual_element_registry = entry.get(
-                "visual_element_registry",
-                reconstruction_plan.get("visual_element_registry", visual_element_inventory),
-            )
-            if not isinstance(visual_element_registry, list) or not visual_element_registry:
-                warnings.append(
-                    issue(
-                        "VISUAL_ELEMENT_REGISTRY_MISSING",
-                        "visual_semantics_required=true requires visual_element_registry covering every visible element with blueprint, PPT target, render bbox, delta, and tolerance.",
-                        slide=slide_number,
-                    )
-                )
-            if not isinstance(visual_element_inventory, list) or not visual_element_inventory:
-                warnings.append(
-                    issue(
-                        "MANIFEST_VISUAL_ELEMENT_INVENTORY_MISSING",
-                        "visual_semantics_required=true requires visual_element_inventory covering every visible visual element or element group.",
-                        slide=slide_number,
-                    )
-                )
-            else:
-                for element_index, element in enumerate(visual_element_inventory, start=1):
-                    if not isinstance(element, dict):
-                        warnings.append(
-                            issue(
-                                "MANIFEST_VISUAL_ELEMENT_INVENTORY_INCOMPLETE",
-                                f"visual_element_inventory[{element_index}] must be an object.",
-                                slide=slide_number,
-                            )
-                        )
-                        continue
-                    priority = element.get("priority")
-                    measurement_mode = element.get("measurement_mode")
-                    role = element.get("role")
-                    if priority not in VISUAL_ELEMENT_PRIORITIES or measurement_mode not in VISUAL_ELEMENT_MEASUREMENT_MODES:
-                        warnings.append(
-                            issue(
-                                "MANIFEST_VISUAL_ELEMENT_PRIORITY_INVALID",
-                                f"visual_element_inventory[{element_index}] must include priority P0/P1/P2 and a valid measurement_mode.",
-                                slide=slide_number,
-                            )
-                        )
-                        continue
-                    if priority == "P2" and role_requires_p0(role):
-                        warnings.append(
-                            issue(
-                                "MANIFEST_VISUAL_ELEMENT_PRIORITY_DOWNGRADED",
-                                f"visual_element_inventory[{element_index}] marks a P0 role as P2.",
-                                slide=slide_number,
-                            )
-                        )
-                    if priority == "P0":
-                        if measurement_mode != "individual_bbox":
-                            warnings.append(
-                                issue(
-                                    "MANIFEST_VISUAL_ELEMENT_PRIORITY_DOWNGRADED",
-                                    f"visual_element_inventory[{element_index}] is P0 but is not individually measured.",
-                                    slide=slide_number,
-                                )
-                            )
-                        if not has_individual_measurement(element):
-                            warnings.append(
-                                issue(
-                                    "MANIFEST_KEY_REGION_MEASUREMENT_MISSING",
-                                    f"visual_element_inventory[{element_index}] P0 elements require blueprint_bbox_px, ppt_target_bbox_in, tolerance_px, and must_reproduce=true.",
-                                    slide=slide_number,
-                                )
-                            )
-                    elif priority == "P1":
-                        if measurement_mode not in {"individual_bbox", "group_with_child_anchors"}:
-                            warnings.append(
-                                issue(
-                                    "MANIFEST_VISUAL_ELEMENT_PRIORITY_DOWNGRADED",
-                                    f"visual_element_inventory[{element_index}] is P1 but uses an invalid low-detail measurement mode.",
-                                    slide=slide_number,
-                                )
-                            )
-                        if not (has_individual_measurement(element) or has_group_child_measurement(element)):
-                            warnings.append(
-                                issue(
-                                    "MANIFEST_KEY_REGION_MEASUREMENT_MISSING",
-                                    f"visual_element_inventory[{element_index}] P1 elements require individual bbox measurement or group child anchors.",
-                                    slide=slide_number,
-                                )
-                            )
-                    elif priority == "P2":
-                        if not (has_decoration_group_measurement(element) or has_group_child_measurement(element)):
-                            warnings.append(
-                                issue(
-                                    "MANIFEST_DECORATION_GROUP_MEASUREMENT_MISSING",
-                                    f"visual_element_inventory[{element_index}] P2 elements require decoration-group measurement or group child anchors.",
-                                    slide=slide_number,
-                                )
-                            )
-
-            if isinstance(visual_element_registry, list) and visual_element_registry:
-                for element_index, element in enumerate(visual_element_registry, start=1):
-                    if not isinstance(element, dict):
-                        warnings.append(
-                            issue(
-                                "MANIFEST_VISUAL_ELEMENT_INVENTORY_INCOMPLETE",
-                                f"visual_element_registry[{element_index}] must be an object.",
-                                slide=slide_number,
-                            )
-                        )
-                        continue
-                    priority = element.get("priority")
-                    missing_fields = [
-                        field
-                        for field in ("element_id", "element_type", "source_component_id", "registration_status")
-                        if element.get(field) in (None, "", [], {})
-                    ]
-                    if priority not in VISUAL_ELEMENT_PRIORITIES:
-                        missing_fields.append("priority")
-                    if not has_numeric_bbox(element.get("blueprint_bbox_px")):
-                        missing_fields.append("blueprint_bbox_px")
-                    if not has_numeric_bbox(element.get("ppt_target_bbox_in")):
-                        missing_fields.append("ppt_target_bbox_in")
-                    if not has_numeric_delta(element.get("delta_px")):
-                        missing_fields.append("delta_px")
-                    if not is_number(element.get("tolerance_px")):
-                        missing_fields.append("tolerance_px")
-                    if missing_fields:
-                        warnings.append(
-                            issue(
-                                "MANIFEST_VISUAL_ELEMENT_INVENTORY_INCOMPLETE",
-                                f"visual_element_registry[{element_index}] is missing: {', '.join(sorted(set(missing_fields)))}.",
-                                slide=slide_number,
-                            )
-                        )
-                    if priority in VISUAL_ELEMENT_PRIORITIES and not has_numeric_bbox(element.get("render_bbox_px")):
-                        warnings.append(
-                            issue(
-                                "RENDER_BBOX_MISSING",
-                                f"visual_element_registry[{element_index}] must include render_bbox_px for post-render measurement; all P0/P1/P2 elements require render feedback.",
-                                slide=slide_number,
-                            )
-                        )
-                    if element.get("registration_status") != "passed":
-                        warnings.append(
-                            issue(
-                                "SPATIAL_PASS_WITHOUT_RENDER_MEASUREMENT",
-                                f"visual_element_registry[{element_index}] registration_status must be exactly 'passed' only after render measurement.",
-                                slide=slide_number,
-                            )
-                        )
-                    if priority in VISUAL_ELEMENT_PRIORITIES:
-                        tolerance = element.get("tolerance_px")
-                        max_tolerance = VISUAL_ELEMENT_TOLERANCE_MAX[priority]
-                        if not is_number(tolerance) or float(tolerance) > max_tolerance:
-                            warnings.append(
-                                issue(
-                                    f"{priority}_RENDER_DELTA_EXCEEDED",
-                                    f"visual_element_registry[{element_index}] tolerance exceeds {priority} maximum of {max_tolerance}px.",
-                                    slide=slide_number,
-                                )
-                            )
-                        delta = element.get("delta_px")
-                        if isinstance(delta, dict) and delta_exceeds_tolerance(delta, tolerance):
-                            warnings.append(
-                                issue(
-                                    f"{priority}_RENDER_DELTA_EXCEEDED",
-                                    f"visual_element_registry[{element_index}] delta_px exceeds tolerance_px.",
-                                    slide=slide_number,
-                                )
-                            )
-                    if (
-                        isinstance(element.get("children_expected"), list)
-                        and element.get("children_expected")
-                        and not isinstance(element.get("children_measured"), list)
-                    ):
-                        warnings.append(
-                            issue(
-                                "ONLY_REGION_BBOX_NO_CHILDREN",
-                                f"visual_element_registry[{element_index}] declares child elements but lacks children_measured; container bbox cannot replace child measurement.",
-                                slide=slide_number,
-                            )
-                        )
-
-            measurement_table = get_blueprint_measurement_table(entry, reconstruction_plan)
-            if not isinstance(measurement_table, dict):
-                warnings.append(
-                    issue(
-                        "MANIFEST_BLUEPRINT_MEASUREMENT_MISSING",
-                        "visual_semantics_required=true requires blueprint_measurement_table before PPTX generation.",
-                        slide=slide_number,
-                    )
-                )
-            else:
-                missing_mapping = []
-                for field in COORDINATE_MAPPING_FIELDS:
-                    field_value = measurement_table.get(field)
-                    if field in {"blueprint_canvas_px", "ppt_canvas_in"}:
-                        if not has_numeric_size(field_value):
-                            missing_mapping.append(field)
-                    elif not is_number(field_value):
-                        missing_mapping.append(field)
-                if missing_mapping:
-                    warnings.append(
-                        issue(
-                            "MANIFEST_COORDINATE_MAPPING_MISSING",
-                            f"blueprint_measurement_table is missing coordinate mapping fields: {', '.join(missing_mapping)}.",
-                            slide=slide_number,
-                        )
-                    )
-        generation_engine = entry.get("generation_engine")
-        if not isinstance(generation_engine, dict):
+            elif field == "complex_visual_scan":
+                if not isinstance(field_value, dict):
+                    missing_plan_fields.append(field)
+            elif field in {"layout_regions", "anchor_targets", "native_rebuild_targets"}:
+                if not isinstance(field_value, list) or not field_value:
+                    missing_plan_fields.append(field)
+            elif field_value in (None, "", [], {}):
+                missing_plan_fields.append(field)
+        if missing_plan_fields:
             warnings.append(
                 issue(
-                    "MANIFEST_GENERATION_ENGINE_MISSING",
-                    "visual_semantics_required=true requires generation_engine metadata.",
+                    "MANIFEST_BLUEPRINT_RECONSTRUCTION_PLAN_INCOMPLETE",
+                    f"blueprint_reconstruction_plan is missing: {', '.join(missing_plan_fields)}.",
                     slide=slide_number,
                 )
             )
-        else:
-            tool_name = str(generation_engine.get("tool", "")).strip().lower()
-            if not tool_name or generation_engine.get("visual_fidelity_not_reduced") is not True:
-                warnings.append(
-                    issue(
-                        "MANIFEST_GENERATION_ENGINE_INCOMPLETE",
-                        "generation_engine must record the PPTX tool and assert that visual fidelity was not reduced.",
-                        slide=slide_number,
-                    )
-                )
-            if tool_name in PYTHON_PPTX_TOOL_NAMES:
-                warnings.append(
-                    issue(
-                        "MANIFEST_PYTHON_PPTX_FORBIDDEN",
-                        "python-pptx is forbidden for third-stage formal PPTX generation; fix PptxGenJS objects instead of switching engines.",
-                        slide=slide_number,
-                    )
-                )
-        page_execution = entry.get("page_execution")
-        if not isinstance(page_execution, dict):
+        _validate_complex_visual_scan(entry, qa, reconstruction_plan, warnings, slide_number)
+        _validate_visual_element_inventory(entry, reconstruction_plan, warnings, slide_number)
+        _validate_measurement_table(entry, reconstruction_plan, warnings, slide_number)
+
+def _validate_complex_visual_scan(entry, qa, reconstruction_plan, warnings, slide_number):
+    complex_visual_scan = reconstruction_plan.get("complex_visual_scan")
+    if not isinstance(complex_visual_scan, dict):
+        warnings.append(
+            issue(
+                "MANIFEST_VISUAL_COMPLEXITY_SCAN_MISSING",
+                "blueprint_reconstruction_plan requires complex_visual_scan before choosing native-only reconstruction.",
+                slide=slide_number,
+            )
+        )
+    else:
+        scan_missing_fields = []
+        if complex_visual_scan.get("completed") is not True:
+            scan_missing_fields.append("completed")
+        if not isinstance(complex_visual_scan.get("complex_visual_candidates"), list):
+            scan_missing_fields.append("complex_visual_candidates")
+        if not isinstance(complex_visual_scan.get("triggered_gates"), list):
+            scan_missing_fields.append("triggered_gates")
+        if "pictures_zero_is_not_goal" not in complex_visual_scan:
+            scan_missing_fields.append("pictures_zero_is_not_goal")
+        if scan_missing_fields:
             warnings.append(
                 issue(
-                    "MANIFEST_PAGE_EXECUTION_MISSING",
-                    "visual_semantics_required=true requires page_execution metadata for single-page making and approval.",
+                    "MANIFEST_VISUAL_COMPLEXITY_SCAN_INCOMPLETE",
+                    "complex_visual_scan must record completion, complex candidates, triggered gates, and the pictures=0 non-goal assertion.",
                     slide=slide_number,
                 )
             )
-        else:
-            required_page_fields = (
-                "mode",
-                "single_page_pptx_path",
-                "blueprint_render_path",
-                "ppt_render_path",
-                "side_by_side_path",
-                "local_comparison_artifacts",
-                "page_status",
-                "user_confirmed",
-                "made_before_next_slide",
+        if (
+            complex_visual_scan.get("pictures_zero_is_not_goal") is not True
+            or qa.get("pictures_zero_goal") is True
+            or entry.get("pictures_zero_goal") is True
+            or qa.get("target_pictures") == 0
+            or entry.get("target_pictures") == 0
+        ):
+            warnings.append(
+                issue(
+                    "MANIFEST_PICTURES_ZERO_USED_AS_GOAL",
+                    "pictures=0 is not a third-stage goal and cannot justify avoiding asset, curve, or complex-visual gates.",
+                    slide=slide_number,
+                )
             )
-            missing_page_fields = [
+        candidates = complex_visual_scan.get("complex_visual_candidates")
+        triggered_gates = complex_visual_scan.get("triggered_gates")
+        if (
+            isinstance(candidates, list)
+            and isinstance(triggered_gates, list)
+            and not candidates
+            and not triggered_gates
+            and not complex_visual_scan.get("native_only_rationale")
+        ):
+            warnings.append(
+                issue(
+                    "MANIFEST_VISUAL_COMPLEXITY_SCAN_INCOMPLETE",
+                    "native-only reconstruction requires a rationale when no complex visual candidates or gates are found.",
+                    slide=slide_number,
+                )
+            )
+
+def _validate_visual_element_inventory(entry, reconstruction_plan, warnings, slide_number):
+    visual_element_inventory = entry.get(
+        "visual_element_inventory",
+        reconstruction_plan.get("visual_element_inventory"),
+    )
+    visual_element_registry = entry.get(
+        "visual_element_registry",
+        reconstruction_plan.get("visual_element_registry", visual_element_inventory),
+    )
+    if not isinstance(visual_element_registry, list) or not visual_element_registry:
+        warnings.append(
+            issue(
+                "VISUAL_ELEMENT_REGISTRY_MISSING",
+                "visual_semantics_required=true requires visual_element_registry covering every visible element with blueprint, PPT target, render bbox, delta, and tolerance.",
+                slide=slide_number,
+            )
+        )
+    if not isinstance(visual_element_inventory, list) or not visual_element_inventory:
+        warnings.append(
+            issue(
+                "MANIFEST_VISUAL_ELEMENT_INVENTORY_MISSING",
+                "visual_semantics_required=true requires visual_element_inventory covering every visible visual element or element group.",
+                slide=slide_number,
+            )
+        )
+    else:
+        for element_index, element in enumerate(visual_element_inventory, start=1):
+            if not isinstance(element, dict):
+                warnings.append(
+                    issue(
+                        "MANIFEST_VISUAL_ELEMENT_INVENTORY_INCOMPLETE",
+                        f"visual_element_inventory[{element_index}] must be an object.",
+                        slide=slide_number,
+                    )
+                )
+                continue
+            priority = element.get("priority")
+            measurement_mode = element.get("measurement_mode")
+            role = element.get("role")
+            if priority not in VISUAL_ELEMENT_PRIORITIES or measurement_mode not in VISUAL_ELEMENT_MEASUREMENT_MODES:
+                warnings.append(
+                    issue(
+                        "MANIFEST_VISUAL_ELEMENT_PRIORITY_INVALID",
+                        f"visual_element_inventory[{element_index}] must include priority P0/P1/P2 and a valid measurement_mode.",
+                        slide=slide_number,
+                    )
+                )
+                continue
+            if priority == "P2" and role_requires_p0(role):
+                warnings.append(
+                    issue(
+                        "MANIFEST_VISUAL_ELEMENT_PRIORITY_DOWNGRADED",
+                        f"visual_element_inventory[{element_index}] marks a P0 role as P2.",
+                        slide=slide_number,
+                    )
+                )
+            if priority == "P0":
+                if measurement_mode != "individual_bbox":
+                    warnings.append(
+                        issue(
+                            "MANIFEST_VISUAL_ELEMENT_PRIORITY_DOWNGRADED",
+                            f"visual_element_inventory[{element_index}] is P0 but is not individually measured.",
+                            slide=slide_number,
+                        )
+                    )
+                if not has_individual_measurement(element):
+                    warnings.append(
+                        issue(
+                            "MANIFEST_KEY_REGION_MEASUREMENT_MISSING",
+                            f"visual_element_inventory[{element_index}] P0 elements require blueprint_bbox_px, ppt_target_bbox_in, tolerance_px, and must_reproduce=true.",
+                            slide=slide_number,
+                        )
+                    )
+            elif priority == "P1":
+                if measurement_mode not in {"individual_bbox", "group_with_child_anchors"}:
+                    warnings.append(
+                        issue(
+                            "MANIFEST_VISUAL_ELEMENT_PRIORITY_DOWNGRADED",
+                            f"visual_element_inventory[{element_index}] is P1 but uses an invalid low-detail measurement mode.",
+                            slide=slide_number,
+                        )
+                    )
+                if not (has_individual_measurement(element) or has_group_child_measurement(element)):
+                    warnings.append(
+                        issue(
+                            "MANIFEST_KEY_REGION_MEASUREMENT_MISSING",
+                            f"visual_element_inventory[{element_index}] P1 elements require individual bbox measurement or group child anchors.",
+                            slide=slide_number,
+                        )
+                    )
+            elif priority == "P2":
+                if not (has_decoration_group_measurement(element) or has_group_child_measurement(element)):
+                    warnings.append(
+                        issue(
+                            "MANIFEST_DECORATION_GROUP_MEASUREMENT_MISSING",
+                            f"visual_element_inventory[{element_index}] P2 elements require decoration-group measurement or group child anchors.",
+                            slide=slide_number,
+                        )
+                    )
+
+    if isinstance(visual_element_registry, list) and visual_element_registry:
+        for element_index, element in enumerate(visual_element_registry, start=1):
+            if not isinstance(element, dict):
+                warnings.append(
+                    issue(
+                        "MANIFEST_VISUAL_ELEMENT_INVENTORY_INCOMPLETE",
+                        f"visual_element_registry[{element_index}] must be an object.",
+                        slide=slide_number,
+                    )
+                )
+                continue
+            priority = element.get("priority")
+            missing_fields = [
                 field
-                for field in required_page_fields
-                if page_execution.get(field) in (None, "", [], {})
+                for field in ("element_id", "element_type", "source_component_id", "registration_status")
+                if element.get(field) in (None, "", [], {})
             ]
-            if missing_page_fields or not isinstance(page_execution.get("local_comparison_artifacts"), list):
+            if priority not in VISUAL_ELEMENT_PRIORITIES:
+                missing_fields.append("priority")
+            if not has_numeric_bbox(element.get("blueprint_bbox_px")):
+                missing_fields.append("blueprint_bbox_px")
+            if not has_numeric_bbox(element.get("ppt_target_bbox_in")):
+                missing_fields.append("ppt_target_bbox_in")
+            if not has_numeric_delta(element.get("delta_px")):
+                missing_fields.append("delta_px")
+            if not is_number(element.get("tolerance_px")):
+                missing_fields.append("tolerance_px")
+            if missing_fields:
                 warnings.append(
                     issue(
-                        "MANIFEST_PAGE_EXECUTION_INCOMPLETE",
-                        f"page_execution is missing: {', '.join(missing_page_fields)}.",
+                        "MANIFEST_VISUAL_ELEMENT_INVENTORY_INCOMPLETE",
+                        f"visual_element_registry[{element_index}] is missing: {', '.join(sorted(set(missing_fields)))}.",
                         slide=slide_number,
                     )
                 )
-            if page_execution.get("mode") != "single_page":
+            if priority in VISUAL_ELEMENT_PRIORITIES and not has_numeric_bbox(element.get("render_bbox_px")):
                 warnings.append(
                     issue(
-                        "MANIFEST_PAGE_EXECUTION_NOT_SINGLE_PAGE",
-                        "Stage 3 high-fidelity production must make one single-page PPTX at a time.",
+                        "RENDER_BBOX_MISSING",
+                        f"visual_element_registry[{element_index}] must include render_bbox_px for post-render measurement; all P0/P1/P2 elements require render feedback.",
                         slide=slide_number,
                     )
                 )
+            if element.get("registration_status") != "passed":
+                warnings.append(
+                    issue(
+                        "SPATIAL_PASS_WITHOUT_RENDER_MEASUREMENT",
+                        f"visual_element_registry[{element_index}] registration_status must be exactly 'passed' only after render measurement.",
+                        slide=slide_number,
+                    )
+                )
+            if priority in VISUAL_ELEMENT_PRIORITIES:
+                tolerance = element.get("tolerance_px")
+                max_tolerance = VISUAL_ELEMENT_TOLERANCE_MAX[priority]
+                if not is_number(tolerance) or float(tolerance) > max_tolerance:
+                    warnings.append(
+                        issue(
+                            f"{priority}_RENDER_DELTA_EXCEEDED",
+                            f"visual_element_registry[{element_index}] tolerance exceeds {priority} maximum of {max_tolerance}px.",
+                            slide=slide_number,
+                        )
+                    )
+                delta = element.get("delta_px")
+                if isinstance(delta, dict) and delta_exceeds_tolerance(delta, tolerance):
+                    warnings.append(
+                        issue(
+                            f"{priority}_RENDER_DELTA_EXCEEDED",
+                            f"visual_element_registry[{element_index}] delta_px exceeds tolerance_px.",
+                            slide=slide_number,
+                        )
+                    )
             if (
-                page_execution.get("page_status") != "approved"
-                or page_execution.get("user_confirmed") is not True
-                or page_execution.get("made_before_next_slide") is not True
+                isinstance(element.get("children_expected"), list)
+                and element.get("children_expected")
+                and not isinstance(element.get("children_measured"), list)
             ):
                 warnings.append(
                     issue(
-                        "MANIFEST_PAGE_APPROVAL_MISSING",
-                        "A page must be approved by the user before the next page is made or final merge begins.",
+                        "ONLY_REGION_BBOX_NO_CHILDREN",
+                        f"visual_element_registry[{element_index}] declares child elements but lacks children_measured; container bbox cannot replace child measurement.",
                         slide=slide_number,
                     )
                 )
+
+def _validate_measurement_table(entry, reconstruction_plan, warnings, slide_number):
+    measurement_table = get_blueprint_measurement_table(entry, reconstruction_plan)
+    if not isinstance(measurement_table, dict):
+        warnings.append(
+            issue(
+                "MANIFEST_BLUEPRINT_MEASUREMENT_MISSING",
+                "visual_semantics_required=true requires blueprint_measurement_table before PPTX generation.",
+                slide=slide_number,
+            )
+        )
+    else:
+        missing_mapping = []
+        for field in COORDINATE_MAPPING_FIELDS:
+            field_value = measurement_table.get(field)
+            if field in {"blueprint_canvas_px", "ppt_canvas_in"}:
+                if not has_numeric_size(field_value):
+                    missing_mapping.append(field)
+            elif not is_number(field_value):
+                missing_mapping.append(field)
+        if missing_mapping:
+            warnings.append(
+                issue(
+                    "MANIFEST_COORDINATE_MAPPING_MISSING",
+                    f"blueprint_measurement_table is missing coordinate mapping fields: {', '.join(missing_mapping)}.",
+                    slide=slide_number,
+                )
+            )
+
+def _validate_generation_engine(entry, warnings, slide_number):
+    generation_engine = entry.get("generation_engine")
+    if not isinstance(generation_engine, dict):
+        warnings.append(
+            issue(
+                "MANIFEST_GENERATION_ENGINE_MISSING",
+                "visual_semantics_required=true requires generation_engine metadata.",
+                slide=slide_number,
+            )
+        )
+    else:
+        tool_name = str(generation_engine.get("tool", "")).strip().lower()
+        if not tool_name or generation_engine.get("visual_fidelity_not_reduced") is not True:
+            warnings.append(
+                issue(
+                    "MANIFEST_GENERATION_ENGINE_INCOMPLETE",
+                    "generation_engine must record the PPTX tool and assert that visual fidelity was not reduced.",
+                    slide=slide_number,
+                )
+            )
+        if tool_name in PYTHON_PPTX_TOOL_NAMES:
+            warnings.append(
+                issue(
+                    "MANIFEST_PYTHON_PPTX_FORBIDDEN",
+                    "python-pptx is forbidden for third-stage formal PPTX generation; fix PptxGenJS objects instead of switching engines.",
+                    slide=slide_number,
+                )
+            )
+
+def _validate_page_execution(entry, warnings, slide_number):
+    page_execution = entry.get("page_execution")
+    if not isinstance(page_execution, dict):
+        warnings.append(
+            issue(
+                "MANIFEST_PAGE_EXECUTION_MISSING",
+                "visual_semantics_required=true requires page_execution metadata for single-page making and approval.",
+                slide=slide_number,
+            )
+        )
+    else:
+        required_page_fields = (
+            "mode",
+            "single_page_pptx_path",
+            "blueprint_render_path",
+            "ppt_render_path",
+            "side_by_side_path",
+            "local_comparison_artifacts",
+            "page_status",
+            "user_confirmed",
+            "made_before_next_slide",
+        )
+        missing_page_fields = [
+            field
+            for field in required_page_fields
+            if page_execution.get(field) in (None, "", [], {})
+        ]
+        if missing_page_fields or not isinstance(page_execution.get("local_comparison_artifacts"), list):
+            warnings.append(
+                issue(
+                    "MANIFEST_PAGE_EXECUTION_INCOMPLETE",
+                    f"page_execution is missing: {', '.join(missing_page_fields)}.",
+                    slide=slide_number,
+                )
+            )
+        if page_execution.get("mode") != "single_page":
+            warnings.append(
+                issue(
+                    "MANIFEST_PAGE_EXECUTION_NOT_SINGLE_PAGE",
+                    "Stage 3 high-fidelity production must make one single-page PPTX at a time.",
+                    slide=slide_number,
+                )
+            )
+        if (
+            page_execution.get("page_status") != "approved"
+            or page_execution.get("user_confirmed") is not True
+            or page_execution.get("made_before_next_slide") is not True
+        ):
+            warnings.append(
+                issue(
+                    "MANIFEST_PAGE_APPROVAL_MISSING",
+                    "A page must be approved by the user before the next page is made or final merge begins.",
+                    slide=slide_number,
+                )
+            )
+
+def _validate_editability(qa, warnings, slide_number):
     if qa.get("all_key_text_editable") is not True:
         warnings.append(
             issue(
@@ -1069,6 +1063,8 @@ def validate_manifest_slide(
                 slide=slide_number,
             )
         )
+
+def _validate_pictures(qa, entry, metrics, warnings, slide_number):
     expected_pictures = entry.get("expected_pictures")
     pictures_must_be_zero = qa.get("pictures_must_be_zero") is True or expected_pictures == 0
     if pictures_must_be_zero and metrics["pictures"] > 0:
@@ -1088,6 +1084,7 @@ def validate_manifest_slide(
             )
         )
 
+def _validate_image_and_native_text(qa, entry, metrics, warnings, slide_number):
     image_assets = entry.get("image_assets")
     has_declared_images = isinstance(image_assets, list) and len(image_assets) > 0
     if metrics["max_picture_area_ratio"] >= LARGE_IMAGE_AREA_RATIO and not has_declared_images:
@@ -1108,6 +1105,7 @@ def validate_manifest_slide(
             )
         )
 
+def _validate_typography(qa, entry, warnings, slide_number):
     if qa.get("typography_scale_required") is True:
         text_objects = entry.get("text_objects")
         if not isinstance(text_objects, list) or not text_objects:
@@ -1150,6 +1148,7 @@ def validate_manifest_slide(
                         )
                     )
 
+def _validate_trace(entry, warnings, slide_number, manifest_dir):
     for collection_name in ("image_assets", "native_components"):
         collection = entry.get(collection_name)
         if not isinstance(collection, list):
@@ -1266,6 +1265,7 @@ def validate_manifest_slide(
                                 )
                             )
 
+def _validate_label_collision_check(qa, entry, warnings, slide_number):
     if qa.get("label_collision_check_required") is True:
         label_check = entry.get("label_collision_check")
         if not isinstance(label_check, dict):
@@ -1285,6 +1285,7 @@ def validate_manifest_slide(
                 )
             )
 
+def _validate_spatial_registration(qa, entry, warnings, slide_number):
     if qa.get("spatial_registration_required") is True:
         spatial_check = entry.get("spatial_registration_check")
         if not isinstance(spatial_check, dict):
@@ -1399,6 +1400,7 @@ def validate_manifest_slide(
                             )
                         )
 
+def _validate_container_overflow_check(qa, entry, warnings, slide_number):
     if qa.get("container_overflow_check_required") is True:
         overflow_check = entry.get("container_overflow_check")
         if not isinstance(overflow_check, dict):
@@ -1426,6 +1428,7 @@ def validate_manifest_slide(
                 )
             )
 
+def _validate_continuous_text_flow_check(qa, entry, warnings, slide_number):
     if qa.get("continuous_text_flow_check_required") is True:
         flow_check = entry.get("continuous_text_flow_check")
         if not isinstance(flow_check, dict):
@@ -1453,6 +1456,7 @@ def validate_manifest_slide(
                 )
             )
 
+def _validate_table_semantic_typography(qa, entry, warnings, slide_number):
     if qa.get("table_semantic_typography_required") is True:
         table_text_objects = entry.get("table_text_objects")
         if not isinstance(table_text_objects, list) or not table_text_objects:
@@ -1504,6 +1508,7 @@ def validate_manifest_slide(
                         )
                     )
 
+def _validate_table_density_check(qa, entry, warnings, slide_number):
     if qa.get("table_density_check_required") is True:
         density_check = entry.get("table_density_check")
         if not isinstance(density_check, dict):
@@ -1531,6 +1536,60 @@ def validate_manifest_slide(
                 )
             )
 
+def _validate_qa_dual_gate(qa, entry, warnings, slide_number):
+    if qa.get("dual_gate_required") is not True:
+        warnings.append(
+            issue(
+                "MANIFEST_DUAL_GATE_INCOMPLETE",
+                "qa_expectations.dual_gate_required must be true so editability and visual semantics are enforced as co-equal gates.",
+                slide=slide_number,
+            )
+        )
+    if qa.get("visual_semantics_required") is not True:
+        warnings.append(
+            issue(
+                "MANIFEST_DUAL_GATE_INCOMPLETE",
+                "qa_expectations.visual_semantics_required must be true; editable structure cannot substitute for visual-semantic fidelity.",
+                slide=slide_number,
+            )
+        )
+    else:
+        _validate_content_lock(entry, warnings, slide_number)
+        _validate_component_signature(entry, warnings, slide_number)
+        _validate_reconstruction_plan(entry, qa, warnings, slide_number)
+        _validate_generation_engine(entry, warnings, slide_number)
+        _validate_page_execution(entry, warnings, slide_number)
+
+
+def validate_manifest_slide(
+    entry: dict[str, Any] | None,
+    metrics: dict[str, Any],
+    slide_number: int,
+    manifest_dir: Path | None = None,
+) -> list[dict[str, Any]]:
+    warnings: list[dict[str, Any]] = []
+    if entry is None:
+        return [
+            issue(
+                "MANIFEST_SLIDE_MISSING",
+                "No slide_manifest.json entry exists for this slide.",
+                slide=slide_number,
+            )
+        ]
+
+    qa = entry.get("qa_expectations") if isinstance(entry.get("qa_expectations"), dict) else {}
+    _validate_qa_dual_gate(qa, entry, warnings, slide_number)
+    _validate_editability(qa, warnings, slide_number)
+    _validate_pictures(qa, entry, metrics, warnings, slide_number)
+    _validate_image_and_native_text(qa, entry, metrics, warnings, slide_number)
+    _validate_typography(qa, entry, warnings, slide_number)
+    _validate_trace(entry, warnings, slide_number, manifest_dir)
+    _validate_label_collision_check(qa, entry, warnings, slide_number)
+    _validate_spatial_registration(qa, entry, warnings, slide_number)
+    _validate_container_overflow_check(qa, entry, warnings, slide_number)
+    _validate_continuous_text_flow_check(qa, entry, warnings, slide_number)
+    _validate_table_semantic_typography(qa, entry, warnings, slide_number)
+    _validate_table_density_check(qa, entry, warnings, slide_number)
     return warnings
 
 

@@ -21,7 +21,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
-import shlex
+import mcp_common as common
 import subprocess
 import sys
 from pathlib import Path
@@ -255,9 +255,7 @@ TOOLS: dict[str, dict] = {
 # helpers
 # ---------------------------------------------------------------------------
 def _path_arg(value: str) -> str:
-    if not value:
-        raise ValueError("empty path argument")
-    return str(Path(value))
+    return common.path_arg(value)
 
 
 def _require(cond: bool, msg: str) -> None:
@@ -266,7 +264,7 @@ def _require(cond: bool, msg: str) -> None:
 
 
 def _file_exists(path: str) -> bool:
-    return Path(path).is_file()
+    return common.file_exists(path)
 
 
 def _issue(code: str, message: str, *, serious: bool = True) -> dict:
@@ -276,23 +274,8 @@ def _issue(code: str, message: str, *, serious: bool = True) -> dict:
     return item
 
 
-def _report(passed: bool, capability: str, detail: dict) -> dict:
-    return {
-        "schema": SCHEMA,
-        "capability": capability,
-        "passed": passed,
-        "detail": detail or {},
-    }
-
-
-def _safe(fn):
-    """All tool bodies delegate errors to a failed report instead of throwing."""
-    def wrapper(args: dict) -> dict:
-        try:
-            return fn(args)
-        except (ValueError, KeyError, TypeError, json.JSONDecodeError, OSError) as exc:
-            return _report(False, fn.__name__, {"error": str(exc)})
-    return wrapper
+_report = common.make_report(SCHEMA)
+_safe = common.make_safe(SCHEMA)
 
 
 # ---------------------------------------------------------------------------
@@ -389,6 +372,7 @@ def _run_cli_script(name: str, cmd: list[str]) -> dict:
         [sys.executable, str(SCRIPTS_DIR / name), *cmd],
         capture_output=True,
         text=True,
+        timeout=120,
     )
     if p.returncode != 0:
         raise ValueError(f"{name} failed: {p.stderr.strip()}")
@@ -719,80 +703,29 @@ IMPL = {
 # CLI
 # ---------------------------------------------------------------------------
 def cmd_list_tools() -> int:
-    out = [{"name": k, "capability": v["capability"], "description": v["description"], "inputSchema": v["params"]} for k, v in TOOLS.items()]
-    print(json.dumps(out, ensure_ascii=False, indent=2))
-    return 0
+    return common.cmd_list_tools(TOOLS)
 
 
 def cmd_call(tool: str, args_json: str) -> int:
-    if tool not in IMPL:
-        print(json.dumps({"schema": SCHEMA, "error": f"unknown tool: {tool}"}, ensure_ascii=False))
-        return 2
-    try:
-        args = json.loads(args_json) if args_json else {}
-        result = IMPL[tool](args)
-    except (ValueError, json.JSONDecodeError, KeyError, OSError) as exc:
-        result = _report(False, tool, {"error": str(exc)})
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+    return common.cmd_call(IMPL, TOOLS, SCHEMA, tool, args_json)
 
 
 def _json_rpc_send(obj: dict) -> None:
-    print(json.dumps(obj, ensure_ascii=False), flush=True)
+    common.json_rpc_send(obj)
 
 
 def cmd_serve() -> int:
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            req = json.loads(line)
-        except json.JSONDecodeError:
-            _json_rpc_send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-            continue
-        rid = req.get("id")
-        method = req.get("method")
-        if method == "initialize":
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "cyberppt-quality-gate", "version": "0.1.0"}}})
-        elif method == "tools/list":
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"tools": [{"name": k, "description": v["description"], "inputSchema": v["params"]} for k, v in TOOLS.items()]}})
-        elif method == "tools/call":
-            params = req.get("params", {})
-            name = params.get("name", "")
-            arguments = params.get("arguments", {})
-            try:
-                result = IMPL[name](arguments)
-            except Exception as exc:  # keep server alive across a bad tool call
-                result = _report(False, name, {"error": str(exc)})
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "isError": not result.get("passed", True)}})
-        elif method == "notifications/initialized":
-            continue
-        else:
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {}})
-    return 0
+    return common.cmd_serve(IMPL, TOOLS, SCHEMA, "cyberppt-quality-gate")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="CyberPPT Quality Gate MCP server (stdlib-only).")
-    sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("list-tools", help="print JSON list of tools")
-    call = sub.add_parser("call", help="invoke one tool")
-    call.add_argument("--tool", required=True)
-    call.add_argument("--args", default="{}")
-    sub.add_parser("serve", help="stdio MCP-shape server")
-    return p
+    return common.build_parser("CyberPPT Quality Gate MCP server (stdlib-only).")
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    if args.command == "list-tools":
-        return cmd_list_tools()
-    if args.command == "call":
-        return cmd_call(args.tool, args.args)
-    if args.command == "serve":
-        return cmd_serve()
-    return 2
+    return common.main(IMPL, TOOLS, SCHEMA, "cyberppt-quality-gate",
+                       argv=argv,
+                       description="CyberPPT Quality Gate MCP server (stdlib-only).")
 
 
 if __name__ == "__main__":

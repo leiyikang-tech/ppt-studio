@@ -26,8 +26,8 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import mcp_common as common
 import re
-import sys
 import tempfile
 import time
 import zipfile
@@ -232,26 +232,15 @@ TOOLS: dict[str, dict] = {
 
 
 def _path_arg(value: str) -> str:
-    if not value:
-        raise ValueError("empty path argument")
-    return str(Path(value))
+    return common.path_arg(value)
 
 
 def _file_exists(path: str) -> bool:
-    return Path(path).is_file()
+    return common.file_exists(path)
 
 
-def _report(passed: bool, capability: str, detail: dict) -> dict:
-    return {"schema": SCHEMA, "capability": capability, "passed": passed, "detail": detail or {}}
-
-
-def _safe(fn):
-    def wrapper(args: dict) -> dict:
-        try:
-            return fn(args)
-        except (ValueError, KeyError, TypeError, json.JSONDecodeError, OSError) as exc:
-            return _report(False, fn.__name__, {"error": str(exc)})
-    return wrapper
+_report = common.make_report(SCHEMA)
+_safe = common.make_safe(SCHEMA)
 
 
 def _looks_like_pptx(path: str) -> bool:
@@ -408,7 +397,7 @@ def _open_pptx(pptx: str) -> zipfile.ZipFile:
 
 def _read_xml(zf: zipfile.ZipFile, name: str):
     try:
-        return ET.fromstring(zf.read(name))
+        return ET.fromstring(zf.read(name), parser=_hardened_parser())
     except (KeyError, ET.ParseError) as exc:
         return None
 
@@ -796,6 +785,44 @@ def _map_inline_colors(root, color_map: dict) -> int:
     return replaced
 
 
+_MAX_ZIP_MEMBER = 50 * 1024 * 1024
+_MAX_ZIP_TOTAL = 200 * 1024 * 1024
+
+
+def _safe_extract_zip(zf: zipfile.ZipFile, dest: Path) -> None:
+    """Extract a user-supplied zip safely: rejects Zip-Slip, bombs, size-overflow."""
+    import os
+    import shutil
+    dest = dest.resolve()
+    total = 0
+    for info in zf.infolist():
+        name = info.filename
+        if name.startswith("/") or ".." in Path(name).parts:
+            raise ValueError(f"unsafe zip member: {name}")
+        if info.file_size > _MAX_ZIP_MEMBER:
+            raise ValueError(f"zip member too large: {name}")
+        total += info.file_size
+        if total > _MAX_ZIP_TOTAL:
+            raise ValueError("zip total size exceeds limit")
+        target = (dest / name).resolve()
+        if not target.is_relative_to(dest):
+            raise ValueError(f"zip member escapes dest: {name}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with zf.open(info) as src_f, open(target, "wb") as dst_f:
+            shutil.copyfileobj(src_f, dst_f, 1024 * 1024)
+
+
+def _hardened_parser() -> ET.XMLParser:
+    """ElementTree parser hardened against XXE / entity expansion / DTD."""
+    try:
+        return ET.XMLParser(resolve_entities=False, forbid_dtd=True,
+                            forbid_entities=True)
+    except TypeError:
+        # C accelerator ignores security kwargs; its default parser already
+        # refuses external-entity/DTD loading and entity amplification.
+        return ET.XMLParser()
+
+
 def _tool_restyle_deck(args: dict) -> dict:
     """Whole-deck style transfer.
 
@@ -840,13 +867,13 @@ def _tool_restyle_deck(args: dict) -> dict:
         old_palette: dict = {}
         n_col = n_fnt = 0
         with zipfile.ZipFile(src) as zf:
-            zf.extractall(work)
+            _safe_extract_zip(zf, work)
             old_palette = _parse_theme(zf).get("palette", {})
             theme_part = next((n for n in zf.namelist()
                                if re.match(r"ppt/theme/theme\d+\.xml$", n)), None)
         if theme_part:
             tpath = work / theme_part
-            troot = ET.parse(str(tpath)).getroot()
+            troot = ET.parse(str(tpath), parser=_hardened_parser()).getroot()
             n_col = _set_clr_scheme(troot, palette)
             n_fnt = _set_font_scheme(troot, fonts)
             ET.ElementTree(troot).write(str(tpath), encoding="UTF-8", xml_declaration=True)
@@ -856,7 +883,7 @@ def _tool_restyle_deck(args: dict) -> dict:
         if strip or color_map:
             for name in work.rglob("*.xml"):
                 try:
-                    tree = ET.parse(str(name))
+                    tree = ET.parse(str(name), parser=_hardened_parser())
                 except ET.ParseError:
                     continue
                 root = tree.getroot()
@@ -904,80 +931,29 @@ IMPL = {
 
 
 def cmd_list_tools() -> int:
-    out = [{"name": k, "capability": v["capability"], "description": v["description"], "inputSchema": v["params"]} for k, v in TOOLS.items()]
-    print(json.dumps(out, ensure_ascii=False, indent=2))
-    return 0
+    return common.cmd_list_tools(TOOLS)
 
 
 def cmd_call(tool: str, args_json: str) -> int:
-    if tool not in IMPL:
-        print(json.dumps({"schema": SCHEMA, "error": f"unknown tool: {tool}"}, ensure_ascii=False))
-        return 2
-    try:
-        args = json.loads(args_json) if args_json else {}
-        result = IMPL[tool](args)
-    except (ValueError, json.JSONDecodeError, KeyError) as exc:
-        result = _report(False, tool, {"error": str(exc)})
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+    return common.cmd_call(IMPL, TOOLS, SCHEMA, tool, args_json)
 
 
 def _json_rpc_send(obj: dict) -> None:
-    print(json.dumps(obj, ensure_ascii=False), flush=True)
+    common.json_rpc_send(obj)
 
 
 def cmd_serve() -> int:
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            req = json.loads(line)
-        except json.JSONDecodeError:
-            _json_rpc_send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-            continue
-        rid = req.get("id")
-        method = req.get("method")
-        if method == "initialize":
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "cyberppt-interface", "version": "0.1.0"}}})
-        elif method == "tools/list":
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"tools": [{"name": k, "description": v["description"], "inputSchema": v["params"]} for k, v in TOOLS.items()]}})
-        elif method == "tools/call":
-            params = req.get("params", {})
-            name = params.get("name", "")
-            arguments = params.get("arguments", {})
-            try:
-                result = IMPL[name](arguments)
-            except Exception as exc:
-                result = _report(False, name, {"error": str(exc)})
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "isError": not result.get("passed", True)}})
-        elif method == "notifications/initialized":
-            continue
-        else:
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {}})
-    return 0
+    return common.cmd_serve(IMPL, TOOLS, SCHEMA, "cyberppt-interface")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="CyberPPT Interface + Template MCP server (stdlib-only).")
-    sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("list-tools", help="print JSON list of tools")
-    call = sub.add_parser("call", help="invoke one tool")
-    call.add_argument("--tool", required=True)
-    call.add_argument("--args", default="{}")
-    sub.add_parser("serve", help="stdio MCP-shape server")
-    return p
+    return common.build_parser("CyberPPT Interface + Template MCP server (stdlib-only).")
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    if args.command == "list-tools":
-        return cmd_list_tools()
-    if args.command == "call":
-        return cmd_call(args.tool, args.args)
-    if args.command == "serve":
-        return cmd_serve()
-    return 2
+    return common.main(IMPL, TOOLS, SCHEMA, "cyberppt-interface",
+                       argv=argv,
+                       description="CyberPPT Interface + Template MCP server (stdlib-only).")
 
 
 if __name__ == "__main__":

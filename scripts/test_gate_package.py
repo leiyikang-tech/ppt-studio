@@ -54,31 +54,31 @@ class GatePackageTests(unittest.TestCase):
 
     def test_build_writes_all_artifacts(self):
         manifest = gp.build_gate_package(self.outline, self.deck, self.out_dir)
-        assert len(manifest["slides"]) == 2
+        self.assertEqual(len(manifest["slides"]), 2)
         for slide in (1, 2):
-            assert (self.out_dir / f"content_lock_{slide}.json").exists()
-            assert (self.out_dir / f"component_signature_{slide}.json").exists()
-        assert (self.out_dir / "manifest.json").exists()
+            self.assertTrue((self.out_dir / f"content_lock_{slide}.json").exists())
+            self.assertTrue((self.out_dir / f"component_signature_{slide}.json").exists())
+        self.assertTrue((self.out_dir / "manifest.json").exists())
 
     def test_manifest_slide_has_required_contract(self):
         manifest = gp.build_gate_package(self.outline, self.deck, self.out_dir)
         entry = manifest["slides"][0]
-        assert entry["qa_expectations"]["dual_gate_required"] is True
-        assert entry["qa_expectations"]["visual_semantics_required"] is True
-        assert entry["qa_expectations"]["all_key_text_editable"] is True
-        assert isinstance(entry["slide_content_lock"], dict)
-        assert entry["slide_content_lock"]["locked"] is True
-        assert isinstance(entry["blueprint_component_signature"], dict)
-        assert isinstance(entry["blueprint_reconstruction_plan"], dict)
-        assert isinstance(entry["generation_engine"], dict)
-        assert entry["generation_engine"]["tool"] == "svg_drawingml_bridge"
-        assert isinstance(entry["page_execution"], dict)
+        self.assertTrue(entry["qa_expectations"]["dual_gate_required"])
+        self.assertTrue(entry["qa_expectations"]["visual_semantics_required"])
+        self.assertTrue(entry["qa_expectations"]["all_key_text_editable"])
+        self.assertIsInstance(entry["slide_content_lock"], dict)
+        self.assertTrue(entry["slide_content_lock"]["locked"])
+        self.assertIsInstance(entry["blueprint_component_signature"], dict)
+        self.assertIsInstance(entry["blueprint_reconstruction_plan"], dict)
+        self.assertIsInstance(entry["generation_engine"], dict)
+        self.assertEqual(entry["generation_engine"]["tool"], "svg_drawingml_bridge")
+        self.assertIsInstance(entry["page_execution"], dict)
 
     def test_reconstruction_plan_has_all_required_fields(self):
         manifest = gp.build_gate_package(self.outline, self.deck, self.out_dir)
         plan = manifest["slides"][0]["blueprint_reconstruction_plan"]
         for field in gp._RECONSTRUCTION_PLAN_FIELDS:
-            assert field in plan, field
+            self.assertIn(field, plan, field)
 
     def test_page_execution_has_required_fields(self):
         manifest = gp.build_gate_package(self.outline, self.deck, self.out_dir)
@@ -86,15 +86,15 @@ class GatePackageTests(unittest.TestCase):
         for field in ("mode", "single_page_pptx_path", "blueprint_render_path",
                       "ppt_render_path", "side_by_side_path", "local_comparison_artifacts",
                       "page_status", "user_confirmed", "made_before_next_slide"):
-            assert px.get(field) not in (None, "", [], {}), field
-        assert px["mode"] == "single_page"
-        assert px["page_status"] == "approved"
-        assert px["user_confirmed"] is True
+            self.assertNotIn(px.get(field), (None, "", [], {}), field)
+        self.assertEqual(px["mode"], "single_page")
+        self.assertEqual(px["page_status"], "approved")
+        self.assertTrue(px["user_confirmed"])
 
     def test_generation_engine_forbids_python_pptx(self):
         manifest = gp.build_gate_package(self.outline, self.deck, self.out_dir)
         tool = manifest["slides"][0]["generation_engine"]["tool"].lower()
-        assert tool not in ("python-pptx", "python_pptx", "pythonpptx")
+        self.assertNotIn(tool, ("python-pptx", "python_pptx", "pythonpptx"))
 
     def test_outline_without_slides_raises(self):
         bad = self.tmp / "bad.json"
@@ -104,14 +104,13 @@ class GatePackageTests(unittest.TestCase):
 
     def test_cli_main(self):
         rc = gp.main.__wrapped__ if hasattr(gp.main, "__wrapped__") else gp.main
-        # invoke via argparse path by monkeypatching sys.argv
         old = sys.argv
         sys.argv = ["gate_package.py", "--outline", str(self.outline), "--deck", str(self.deck),
                     "--out-dir", str(self.tmp / "cli_out")]
         try:
             ret = rc()
-            assert ret == 0
-            assert (self.tmp / "cli_out" / "manifest.json").exists()
+            self.assertEqual(ret, 0)
+            self.assertTrue((self.tmp / "cli_out" / "manifest.json").exists())
         finally:
             sys.argv = old
 
@@ -215,7 +214,7 @@ class GatePackagePypptxValidationTests(unittest.TestCase):
             "MANIFEST_MERGE_REGRESSION_FAILED",
         }
         unexpected = [e for e in errs if e.get("code") not in evidence_only_codes]
-        assert not unexpected, unexpected
+        self.assertFalse(unexpected, str(unexpected))
 
 
 if __name__ == "__main__":

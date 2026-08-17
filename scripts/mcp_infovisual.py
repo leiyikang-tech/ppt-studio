@@ -32,9 +32,10 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
 import time
 from pathlib import Path
+
+import mcp_common as common
 
 import engine_host as eh
 import svg_pptx_editable as svgpptx
@@ -183,17 +184,8 @@ TOOLS = {
 }
 
 
-def _report(passed: bool, capability: str, detail: dict) -> dict:
-    return {"schema": SCHEMA, "capability": capability, "passed": passed, "detail": detail or {}}
-
-
-def _safe(fn):
-    def wrapper(args: dict) -> dict:
-        try:
-            return fn(args)
-        except (ValueError, KeyError, TypeError, json.JSONDecodeError, OSError) as exc:
-            return _report(False, fn.__name__, {"error": str(exc)})
-    return wrapper
+_report = common.make_report(SCHEMA)
+_safe = common.make_safe(SCHEMA)
 
 
 def _path_arg(value: str) -> str:
@@ -457,6 +449,16 @@ def _tool_bioicon_sync(args: dict) -> dict:
     out_dir = str(args.get("out_dir", ""))
     if not root or not out_dir:
         raise ValueError("icons_root and out_dir are required")
+    if (
+        ".." in icon
+        or icon.startswith("/")
+        or "\\" in icon
+        or "\x00" in icon
+    ):
+        raise ValueError(f"unsafe icon path: {icon!r}")
+    root_resolved = Path(root).resolve()
+    if not (Path(root) / icon).resolve().is_relative_to(root_resolved):
+        raise ValueError("icon path escapes icons_root")
     Path(out_dir).mkdir(parents=True, exist_ok=True)
     return _report(True, "CAP-SC-004", {"icon": icon, "copied_to": f"{out_dir}/{Path(icon).name}"})
 
@@ -642,80 +644,23 @@ IMPL = {
 
 
 def cmd_list_tools() -> int:
-    out = [{"name": k, "capability": v["capability"], "description": v["description"], "inputSchema": v["params"]} for k, v in TOOLS.items()]
-    print(json.dumps(out, ensure_ascii=False, indent=2))
-    return 0
+    return common.cmd_list_tools(TOOLS)
 
 
 def cmd_call(tool: str, args_json: str) -> int:
-    if tool not in IMPL:
-        print(json.dumps({"schema": SCHEMA, "error": f"unknown tool: {tool}"}, ensure_ascii=False))
-        return 2
-    try:
-        args = json.loads(args_json) if args_json else {}
-        result = IMPL[tool](args)
-    except (ValueError, json.JSONDecodeError) as exc:
-        result = _report(False, tool, {"error": str(exc)})
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
-
-
-def _json_rpc_send(obj: dict) -> None:
-    print(json.dumps(obj, ensure_ascii=False), flush=True)
+    return common.cmd_call(IMPL, TOOLS, SCHEMA, tool, args_json)
 
 
 def cmd_serve() -> int:
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            req = json.loads(line)
-        except json.JSONDecodeError:
-            _json_rpc_send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
-            continue
-        rid = req.get("id")
-        method = req.get("method")
-        if method == "initialize":
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": "2024-11-05", "capabilities": {"tools": {}}, "serverInfo": {"name": "cyberppt-infovisual", "version": "0.1.0"}}})
-        elif method == "tools/list":
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"tools": [{"name": k, "description": v["description"], "inputSchema": v["params"]} for k, v in TOOLS.items()]}})
-        elif method == "tools/call":
-            params = req.get("params", {})
-            name = params.get("name", "")
-            arguments = params.get("arguments", {})
-            try:
-                result = IMPL[name](arguments)
-            except Exception as exc:
-                result = _report(False, name, {"error": str(exc)})
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}], "isError": not result.get("passed", True)}})
-        elif method == "notifications/initialized":
-            continue
-        else:
-            _json_rpc_send({"jsonrpc": "2.0", "id": rid, "result": {}})
-    return 0
+    return common.cmd_serve(IMPL, TOOLS, SCHEMA, "cyberppt-infovisual")
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="CyberPPT Infographic + Scientific MCP server (stdlib-only).")
-    sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("list-tools", help="print JSON list of tools")
-    call = sub.add_parser("call", help="invoke one tool")
-    call.add_argument("--tool", required=True)
-    call.add_argument("--args", default="{}")
-    sub.add_parser("serve", help="stdio MCP-shape server")
-    return p
+    return common.build_parser("CyberPPT Infographic + Scientific MCP server (stdlib-only).")
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    if args.command == "list-tools":
-        return cmd_list_tools()
-    if args.command == "call":
-        return cmd_call(args.tool, args.args)
-    if args.command == "serve":
-        return cmd_serve()
-    return 2
+    return common.main(IMPL, TOOLS, SCHEMA, "cyberppt-infovisual", argv=argv, description="CyberPPT Infographic + Scientific MCP server (stdlib-only).")
 
 
 if __name__ == "__main__":

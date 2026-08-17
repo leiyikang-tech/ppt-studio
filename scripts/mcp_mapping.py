@@ -9,11 +9,15 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 from pathlib import Path
 
 import engine_host as eh
+import mcp_common as common
+
+SCHEMA = "cyberppt.mapping.v1"
+_report = common.make_report(SCHEMA)
+_safe = common.make_safe(SCHEMA)
 
 
 MAP_ENGINES = {
@@ -29,26 +33,6 @@ GEO_COLUMNS = {
 }
 
 EMBED = {"platform": "pptx", "mode": "html_screenshot", "engine": "folium+playwright"}
-
-
-def _report(passed: bool, cap: str, detail: dict):
-    return {"passed": passed, "capability": cap, "detail": detail}
-
-
-def _safe(func):
-    """把 IMPL 函数包成'任何异常→passed=false'的安全层 (全项目统一模式)。
-
-    校验失败对地图生成是合法输出(passed=false 报告)而非崩溃, 故吞掉异常。
-    调试真实异常时临时加 traceback.print_exc() 即可。
-    """
-
-    def wrapper(args):
-        try:
-            return func(args)
-        except Exception as e:  # noqa: BLE001 - MCP boundary intentionally broad
-            return _report(False, getattr(func, "__cap__", "unknown"), {"error": str(e)})
-
-    return wrapper
 
 
 @_safe
@@ -211,75 +195,24 @@ PUBLIC_TOOLS = [name for name in TOOLS if not name.startswith("_")]
 
 
 def cmd_list_tools() -> int:
-    print(json.dumps([TOOLS[t] for t in PUBLIC_TOOLS], ensure_ascii=False))
-    return 0
+    return common.cmd_list_tools(TOOLS, public=PUBLIC_TOOLS)
 
 
 def cmd_call(tool: str, args: dict) -> int:
-    if tool not in IMPL:
-        print(json.dumps({"passed": False, "error": f"unknown tool: {tool}"}, ensure_ascii=False))
-        return 1
-    result = IMPL[tool](args)
-    print(json.dumps(result, ensure_ascii=False))
-    return 0
+    return common.cmd_call(IMPL, TOOLS, SCHEMA, tool, json.dumps(args) if isinstance(args, dict) else args)
 
 
 def cmd_serve() -> int:
-    import sys
-
-    while True:
-        line = sys.stdin.readline()
-        if not line:
-            break
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        method = msg.get("method", "")
-        if method == "initialize":
-            sys.stdout.write(json.dumps({
-                "jsonrpc": "2.0", "id": msg.get("id"),
-                "result": {
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "ppt-studio-mapping", "version": "0.1.0"},
-                },
-            }) + "\n")
-        elif method == "tools/list":
-            sys.stdout.write(json.dumps({
-                "jsonrpc": "2.0", "id": msg.get("id"),
-                "result": {"tools": [TOOLS[t] for t in PUBLIC_TOOLS]},
-            }) + "\n")
-        elif method == "tools/call":
-            params = msg.get("params", {})
-            tool = params.get("name", "")
-            args = params.get("arguments", {})
-            result = IMPL[tool](args) if tool in IMPL else {"passed": False, "error": f"unknown tool: {tool}"}
-            sys.stdout.write(json.dumps({
-                "jsonrpc": "2.0", "id": msg.get("id"),
-                "result": {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]},
-            }) + "\n")
-        sys.stdout.flush()
-    return 0
+    return common.cmd_serve(IMPL, TOOLS, SCHEMA, "cyberppt-mapping", public=PUBLIC_TOOLS)
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(prog="mcp_mapping")
-    sub = parser.add_subparsers(dest="cmd")
-    sub.add_parser("list-tools")
-    call_p = sub.add_parser("call")
-    call_p.add_argument("--tool", required=True)
-    call_p.add_argument("--args", default="{}")
-    sub.add_parser("serve")
-    args = parser.parse_args()
-
-    if args.cmd == "list-tools":
-        return cmd_list_tools()
-    if args.cmd == "call":
-        return cmd_call(args.tool, json.loads(args.args))
-    if args.cmd == "serve":
-        return cmd_serve()
-    parser.print_help()
-    return 1
+def main(argv: list[str] | None = None) -> int:
+    return common.main(
+        IMPL, TOOLS, SCHEMA, "cyberppt-mapping",
+        argv=argv, prog="mcp_mapping",
+        description="CyberPPT Mapping MCP server (stdlib-only).",
+        public=PUBLIC_TOOLS,
+    )
 
 
 if __name__ == "__main__":

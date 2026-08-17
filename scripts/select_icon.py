@@ -27,7 +27,10 @@ def normalize_words(value: str) -> list[str]:
 
 def read_svg_viewbox(path: Path) -> str | None:
     try:
-        root = ET.fromstring(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+        if "<!DOCTYPE" in text or "<!ENTITY" in text:
+            return None
+        root = ET.fromstring(text)
     except (ET.ParseError, UnicodeDecodeError):
         return None
     tag = SVG_NS_RE.sub("", root.tag)
@@ -93,14 +96,35 @@ def search_icons(
     return [icon for _, icon in results[:limit]]
 
 
+def _reject_unsafe_component(component: str) -> None:
+    if (
+        ".." in component
+        or component.startswith("/")
+        or "\\" in component
+        or "\x00" in component
+    ):
+        raise ValueError(f"unsafe path component: {component!r}")
+
+
 def sync_icon(icons_root: str | Path, output_root: str | Path, icon_id: str) -> Path:
     if "/" not in icon_id:
         raise ValueError("icon_id must use '<library>/<name>' format")
     library, name = icon_id.split("/", 1)
+    if not library or not name:
+        raise ValueError("icon_id must use '<library>/<name>' format")
+    if "/" in name:
+        raise ValueError("icon name must not contain nested subdirectories")
+    _reject_unsafe_component(library)
+    _reject_unsafe_component(name)
+    root = Path(icons_root).resolve()
     source = Path(icons_root) / library / f"{name}.svg"
     if not source.exists():
         raise FileNotFoundError(f"Icon not found: {icon_id}")
+    if not source.resolve().is_relative_to(root):
+        raise ValueError(f"icon path escapes icons_root: {icon_id}")
     destination = Path(output_root) / library / source.name
+    if not destination.resolve().is_relative_to(Path(output_root).resolve()):
+        raise ValueError(f"destination path escapes output_root: {icon_id}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)
     return destination

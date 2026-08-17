@@ -106,17 +106,16 @@ def image_service_status() -> dict:
     返回 {available, provider, name, size, missing}。可用判定: 配置了 key。
     """
     import os
-    import shutil as _sh
     provider = os.environ.get("IMAGE_MODEL_PROVIDER", "auto")
     key = os.environ.get("IMAGE_MODEL_API_KEY", "").strip()
-    base = os.environ.get("IMAGE_MODEL_BASE_URL", "https://jaclaw.jasolar.com/v1")
+    base = os.environ.get("IMAGE_MODEL_BASE_URL", "").rstrip("/")
     name = os.environ.get("IMAGE_MODEL_NAME", "JAI-IMGAGE")
     size = os.environ.get("IMAGE_MODEL_SIZE", "1024x1024")
     missing = []
     if not key:
         missing.append("IMAGE_MODEL_API_KEY")
-    if not shutil.which("curl"):
-        missing.append("curl")
+    if not base:
+        missing.append("IMAGE_MODEL_BASE_URL")
     return {
         "available": bool(key),
         "provider": provider,
@@ -124,7 +123,7 @@ def image_service_status() -> dict:
         "name": name,
         "size": size,
         "missing": missing,
-        "install": "export IMAGE_MODEL_API_KEY=<你的图像模型 key>(必需); 可选 IMAGE_MODEL_BASE_URL/NAME/SIZE",
+        "install": "export IMAGE_MODEL_API_KEY=<你的图像模型 key>(必需); export IMAGE_MODEL_BASE_URL=<图像模型接口,如 http://localhost:11434/v1>(必需); 可选 IMAGE_MODEL_NAME/SIZE",
     }
 
 
@@ -137,25 +136,38 @@ def generate_image(prompt: str, out_path: str, **extra) -> dict:
     import os
     import base64
     import json as _json
-    base = os.environ.get("IMAGE_MODEL_BASE_URL", "https://jaclaw.jasolar.com/v1").rstrip("/")
+    import urllib.request
+    import urllib.error
+    base = os.environ.get("IMAGE_MODEL_BASE_URL", "").rstrip("/")
     key = os.environ.get("IMAGE_MODEL_API_KEY", "").strip()
     name = os.environ.get("IMAGE_MODEL_NAME", "JAI-IMGAGE")
     size = os.environ.get("IMAGE_MODEL_SIZE", "1024x1024")
     if not key:
         raise ValueError("图像模型未配置: 需 export IMAGE_MODEL_API_KEY=<图像模型 API key>")
+    if not base:
+        raise ValueError("需配置 IMAGE_MODEL_BASE_URL (如 http://localhost:11434/v1)")
     payload = {"model": name, "prompt": prompt, "n": 1, "size": size}
     payload.update({k: v for k, v in extra.items() if v is not None})
-    p = subprocess.run(
-        ["curl", "-s", "-X", "POST", f"{base}/images/generations",
-         "-H", f"Authorization: Bearer {key}", "-H", "Content-Type: application/json",
-         "-d", _json.dumps(payload)],
-        capture_output=True, text=True, timeout=120)
-    if p.returncode != 0:
-        raise ValueError(f"图像生成调用失败: {p.stderr.strip()[:200]}")
+    req = urllib.request.Request(
+        f"{base}/images/generations",
+        data=_json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
     try:
-        data = _json.loads(p.stdout)
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            body = resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", "replace")
+    except Exception as exc:
+        raise ValueError(f"图像生成调用失败: {exc}")
+    try:
+        data = _json.loads(body)
     except Exception:
-        raise ValueError(f"图像生成返回非 JSON: {p.stdout[:200]}")
+        raise ValueError(f"图像生成返回非 JSON: {body[:200]}")
     if "error" in data:
         raise ValueError(f"图像生成错误: {data['error'].get('message', str(data['error']))[:300]}")
     items = data.get("data") or []

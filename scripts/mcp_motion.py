@@ -11,12 +11,16 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import shutil
 from pathlib import Path
 
 import engine_host as eh
+import mcp_common as common
+
+SCHEMA = "cyberppt.motion.v1"
+_report = common.make_report(SCHEMA)
+_safe = common.make_safe(SCHEMA)
 
 
 # ---------------------------------------------------------------------------
@@ -147,25 +151,6 @@ ENGINE_PRESENT = {
 # ---------------------------------------------------------------------------
 # 工具注册表
 # ---------------------------------------------------------------------------
-def _report(passed: bool, cap: str, detail: dict):
-    return {"passed": passed, "capability": cap, "detail": detail}
-
-
-def _safe(func):
-    """把 IMPL 函数包成'任何异常→passed=false'的安全层。
-
-    exceptions 来自内部校验并非灾难 —— 对编排类 server, 校验失败本身就是
-    一个合法的输出(返回 passed=false 而非抛 traceback)。维护者若想看到
-    真实异常用于调试, 可临时在此加 traceback.print_exc()。
-    """
-
-    def wrapper(args):
-        try:
-            return func(args)
-        except Exception as e:  # noqa: BLE001 - intentionally broad for MCP boundary
-            return _report(False, getattr(func, "__cap__", "unknown"), {"error": str(e)})
-
-    return wrapper
 
 
 def _tool_apply_animation(args: dict) -> dict:
@@ -541,6 +526,10 @@ def _tool_embed_subtitle(args: dict) -> dict:
         raise ValueError("subtitle 必填 (字幕文件路径)")
     if not video_path:
         raise ValueError("video 必填 (目标视频路径, 用于烧录字幕)")
+    # 拒绝 ffmpeg filter 注入字符: ':' 是 filter 分隔符, '\' 和 ''' 会破坏转义
+    for ch in (":", "\\", "'"):
+        if ch in subtitle_path:
+            raise ValueError(f"subtitle 路径含非法字符: {ch!r}")
     if not Path(subtitle_path).is_file():
         raise ValueError(f"subtitle 文件不存在: {subtitle_path}")
     if not Path(video_path).is_file():
@@ -549,7 +538,7 @@ def _tool_embed_subtitle(args: dict) -> dict:
     out_p = Path(out)
     proc = sp.run(
         ["ffmpeg", "-y", "-i", video_path, "-vf", f"subtitles={subtitle_path}", "-c:a", "copy", out],
-        capture_output=True, text=True)
+        capture_output=True, text=True, timeout=120)
     if proc.returncode != 0:
         return _report(False, "CAP-VD-005", {"subtitle_path": subtitle_path, "error": proc.stderr.strip()[:300]})
     return _report(True, "CAP-VD-005", {
@@ -781,85 +770,24 @@ PUBLIC_TOOLS = [name for name in TOOLS if not name.startswith("_")]
 # CLI
 # ---------------------------------------------------------------------------
 def cmd_list_tools() -> int:
-    print(json.dumps([TOOLS[t] for t in PUBLIC_TOOLS], ensure_ascii=False))
-    return 0
+    return common.cmd_list_tools(TOOLS, public=PUBLIC_TOOLS)
 
 
 def cmd_call(tool: str, args: dict) -> int:
-    if tool not in IMPL:
-        print(json.dumps({"passed": False, "error": f"unknown tool: {tool}"}, ensure_ascii=False))
-        return 1
-    result = IMPL[tool](args)
-    print(json.dumps(result, ensure_ascii=False))
-    return 0
+    return common.cmd_call(IMPL, TOOLS, SCHEMA, tool, json.dumps(args) if isinstance(args, dict) else args)
 
 
 def cmd_serve() -> int:
-    import sys as _sys
-    mode = "stdio"
-    py = _sys.executable
-
-    import subprocess as sp
-
-    while True:
-        line = _sys.stdin.readline()
-        if not line:
-            break
-        try:
-            msg = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        method = msg.get("method", "")
-        if method == "initialize":
-            _write({
-                "jsonrpc": "2.0", "id": msg.get("id"),
-                "result": {
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "ppt-studio-motion", "version": "0.1.0"},
-                },
-            })
-        elif method == "tools/list":
-            _write({
-                "jsonrpc": "2.0", "id": msg.get("id"),
-                "result": {"tools": [TOOLS[t] for t in PUBLIC_TOOLS]},
-            })
-        elif method == "tools/call":
-            params = msg.get("params", {})
-            tool = params.get("name", "")
-            args = params.get("arguments", {})
-            result = IMPL[tool](args) if tool in IMPL else {"passed": False, "error": f"unknown tool: {tool}"}
-            _write({
-                "jsonrpc": "2.0", "id": msg.get("id"),
-                "result": {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]},
-            })
-        elif method == "notifications/initialized":
-            pass
-    return 0
+    return common.cmd_serve(IMPL, TOOLS, SCHEMA, "cyberppt-motion", public=PUBLIC_TOOLS)
 
 
-def _write(obj: dict) -> None:
-    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
-
-
-def main() -> int:
-    parser = argparse.ArgumentParser(prog="mcp_motion")
-    sub = parser.add_subparsers(dest="cmd")
-    sub.add_parser("list-tools")
-    call_p = sub.add_parser("call")
-    call_p.add_argument("--tool", required=True)
-    call_p.add_argument("--args", default="{}")
-    sub.add_parser("serve")
-    args = parser.parse_args()
-
-    if args.cmd == "list-tools":
-        return cmd_list_tools()
-    if args.cmd == "call":
-        return cmd_call(args.tool, json.loads(args.args))
-    if args.cmd == "serve":
-        return cmd_serve()
-    parser.print_help()
-    return 1
+def main(argv: list[str] | None = None) -> int:
+    return common.main(
+        IMPL, TOOLS, SCHEMA, "cyberppt-motion",
+        argv=argv, prog="mcp_motion",
+        description="CyberPPT Motion MCP server (stdlib-only).",
+        public=PUBLIC_TOOLS,
+    )
 
 
 if __name__ == "__main__":
