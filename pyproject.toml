@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ppt-studio"
+version = "1.0.0"
+description = "PPT 全集 MCP 工具层：质量门控(QG) + 核心生成(CG) + 内容保真(CT) + 模板(IF/TM) + 编排(OR) + 专精域，全部 stdlib-only Python + 可选 Pillow 子进程"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "CyberPPT contributors" }]
+keywords = ["pptx", "ppt", "mcp", "quality-gate", "ooxml", "skill"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Office/Business :: Office Suites",
+]
+# 核心 MCP 层 100% stdlib-only；Pillow/numpy 仅用于 image_decompose / render_geometry_gate /
+# measure_blueprint / engine_host.embed_pic 等「进函数级」可选路径，故列为 optional-dependencies 而非硬依赖。
+dependencies = []
+
+[project.optional-dependencies]
+# 图片分解(image→editable PPTX)与渲染几何门控(真实像素断言)所需
+decompose = ["Pillow>=9.0", "numpy>=1.22"]
+# 完整能力（含蓝图测量、SVG 栅格化、渲染门控）
+full = ["Pillow>=9.0", "numpy>=1.22"]
+
+# MCP server 均以 `python scripts/mcp_<domain>.py` 独立启动；本包仅为版本化分发的元数据载体。
+# scripts/ 为扁平模块目录（测试用 importlib 动态加载，运行时以子进程调用），不作为可 import 包安装。

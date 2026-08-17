@@ -1,0 +1,1183 @@
+{
+ "canvas": {
+  "width": 13.333,
+  "height": 7.5
+ },
+ "slides": [
+  {
+   "bgColor": "#F3F4EF",
+   "texts": [
+    {
+     "x": 0.55,
+     "y": 0.36,
+     "w": 4.6,
+     "h": 0.28,
+     "text": "行业研究 · 战略 ｜ CyberPPT 能力全景",
+     "fontSize": 10,
+     "color": "#8B1E1E",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 11.5,
+     "y": 0.36,
+     "w": 1.3,
+     "h": 0.28,
+     "text": "v1.9 · 2026",
+     "fontSize": 10,
+     "color": "#555555",
+     "bold": false,
+     "align": "right"
+    },
+    {
+     "x": 0.55,
+     "y": 0.62,
+     "w": 12.2,
+     "h": 0.52,
+     "text": "CyberPPT：132 项能力的咨询级分量能信息图",
+     "fontSize": 22,
+     "color": "#111111",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 0.55,
+     "y": 1.18,
+     "w": 12.2,
+     "h": 0.3,
+     "text": "从质量门控、智能化生成到编排决策与专精制图——能力规模、层级分布与工业化门控的量化全景",
+     "fontSize": 11.5,
+     "color": "#555555",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 0.75,
+     "y": 1.68,
+     "w": 3.85,
+     "h": 0.24,
+     "text": "能力基座",
+     "fontSize": 11,
+     "color": "#111111",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 4.74,
+     "y": 1.68,
+     "w": 3.85,
+     "h": 0.24,
+     "text": "增长动能",
+     "fontSize": 11,
+     "color": "#111111",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 8.73,
+     "y": 1.68,
+     "w": 3.85,
+     "h": 0.24,
+     "text": "能力画像",
+     "fontSize": 11,
+     "color": "#111111",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 0.75,
+     "y": 2.12,
+     "w": 1.6,
+     "h": 0.46,
+     "text": "132",
+     "fontSize": 24,
+     "color": "#8B1E1E",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 2.3,
+     "y": 2.2,
+     "w": 2.4,
+     "h": 0.22,
+     "text": "已实现工具",
+     "fontSize": 9,
+     "color": "#555555",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 2.3,
+     "y": 2.42,
+     "w": 2.4,
+     "h": 0.22,
+     "text": "全部 REAL，0 存根",
+     "fontSize": 8.5,
+     "color": "#555555",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 0.75,
+     "y": 2.72,
+     "w": 3.85,
+     "h": 0.22,
+     "text": "各服务端工具数",
+     "fontSize": 10.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 0.75,
+     "y": 3.08,
+     "w": 1.45,
+     "h": 0.18,
+     "text": "diagram",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 3.85,
+     "y": 3.08,
+     "w": 0.5,
+     "h": 0.18,
+     "text": "18",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right"
+    },
+    {
+     "x": 0.75,
+     "y": 3.398,
+     "w": 1.45,
+     "h": 0.18,
+     "text": "infovisual",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 3.85,
+     "y": 3.398,
+     "w": 0.5,
+     "h": 0.18,
+     "text": "17",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right"
+    },
+    {
+     "x": 0.75,
+     "y": 3.717,
+     "w": 1.45,
+     "h": 0.18,
+     "text": "quality",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 3.85,
+     "y": 3.717,
+     "w": 0.5,
+     "h": 0.18,
+     "text": "16",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right"
+    },
+    {
+     "x": 0.75,
+     "y": 4.036,
+     "w": 1.45,
+     "h": 0.18,
+     "text": "motion",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 3.85,
+     "y": 4.036,
+     "w": 0.5,
+     "h": 0.18,
+     "text": "14",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right"
+    },
+    {
+     "x": 0.75,
+     "y": 4.355,
+     "w": 1.45,
+     "h": 0.18,
+     "text": "generation",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 3.85,
+     "y": 4.355,
+     "w": 0.5,
+     "h": 0.18,
+     "text": "13",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right"
+    },
+    {
+     "x": 0.75,
+     "y": 4.673,
+     "w": 1.45,
+     "h": 0.18,
+     "text": "interface",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 3.85,
+     "y": 4.673,
+     "w": 0.5,
+     "h": 0.18,
+     "text": "13",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right"
+    },
+    {
+     "x": 0.75,
+     "y": 4.992,
+     "w": 1.45,
+     "h": 0.18,
+     "text": "content",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 3.85,
+     "y": 4.992,
+     "w": 0.5,
+     "h": 0.18,
+     "text": "11",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right"
+    },
+    {
+     "x": 0.75,
+     "y": 5.311,
+     "w": 1.45,
+     "h": 0.18,
+     "text": "media",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 3.85,
+     "y": 5.311,
+     "w": 0.5,
+     "h": 0.18,
+     "text": "11",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right"
+    },
+    {
+     "x": 4.74,
+     "y": 2.05,
+     "w": 1.2,
+     "h": 0.36,
+     "text": "468",
+     "fontSize": 22,
+     "color": "#8B1E1E",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 6.09,
+     "y": 2.1,
+     "w": 2.4,
+     "h": 0.2,
+     "text": "回归测试通过",
+     "fontSize": 8.5,
+     "color": "#555555",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 6.09,
+     "y": 2.32,
+     "w": 2.4,
+     "h": 0.2,
+     "text": "门禁全绿，零回归",
+     "fontSize": 8,
+     "color": "#555555",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 4.74,
+     "y": 2.6,
+     "w": 3.85,
+     "h": 0.2,
+     "text": "模块覆盖",
+     "fontSize": 10.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 4.74,
+     "y": 4.14,
+     "w": 3.85,
+     "h": 0.2,
+     "text": "平台指标",
+     "fontSize": 10.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 4.82,
+     "y": 4.42,
+     "w": 0.903,
+     "h": 0.4,
+     "text": "11",
+     "fontSize": 17,
+     "color": "#8B1E1E",
+     "bold": true,
+     "align": "center",
+     "z": 15
+    },
+    {
+     "x": 4.82,
+     "y": 4.92,
+     "w": 0.903,
+     "h": 0.2,
+     "text": "MCP服务端",
+     "fontSize": 7,
+     "color": "#555555",
+     "bold": false,
+     "align": "center",
+     "z": 15
+    },
+    {
+     "x": 6.103,
+     "y": 4.42,
+     "w": 0.903,
+     "h": 0.4,
+     "text": "0",
+     "fontSize": 17,
+     "color": "#8B1E1E",
+     "bold": true,
+     "align": "center",
+     "z": 15
+    },
+    {
+     "x": 6.103,
+     "y": 4.92,
+     "w": 0.903,
+     "h": 0.2,
+     "text": "栅格图",
+     "fontSize": 7,
+     "color": "#555555",
+     "bold": false,
+     "align": "center",
+     "z": 15
+    },
+    {
+     "x": 7.387,
+     "y": 4.42,
+     "w": 0.903,
+     "h": 0.4,
+     "text": "0",
+     "fontSize": 17,
+     "color": "#8B1E1E",
+     "bold": true,
+     "align": "center",
+     "z": 15
+    },
+    {
+     "x": 7.387,
+     "y": 4.92,
+     "w": 0.903,
+     "h": 0.2,
+     "text": "越界元素",
+     "fontSize": 7,
+     "color": "#555555",
+     "bold": false,
+     "align": "center",
+     "z": 15
+    },
+    {
+     "x": 4.74,
+     "y": 5.34,
+     "w": 3.85,
+     "h": 0.2,
+     "text": "模块 REAL 占比",
+     "fontSize": 10.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 4.74,
+     "y": 5.52,
+     "w": 1.9,
+     "h": 0.17,
+     "text": "核心生成 CG",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 7.9,
+     "y": 5.52,
+     "w": 0.4,
+     "h": 0.17,
+     "text": "100%",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right",
+     "z": 15
+    },
+    {
+     "x": 4.74,
+     "y": 5.735,
+     "w": 1.9,
+     "h": 0.17,
+     "text": "内容保真 CT",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 7.9,
+     "y": 5.735,
+     "w": 0.4,
+     "h": 0.17,
+     "text": "100%",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right",
+     "z": 15
+    },
+    {
+     "x": 4.74,
+     "y": 5.95,
+     "w": 1.9,
+     "h": 0.17,
+     "text": "图画专精 DG/IG",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 7.9,
+     "y": 5.95,
+     "w": 0.4,
+     "h": 0.17,
+     "text": "100%",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right",
+     "z": 15
+    },
+    {
+     "x": 4.74,
+     "y": 6.165,
+     "w": 1.9,
+     "h": 0.17,
+     "text": "编排 OR",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 7.9,
+     "y": 6.165,
+     "w": 0.4,
+     "h": 0.17,
+     "text": "100%",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "right",
+     "z": 15
+    },
+    {
+     "x": 8.73,
+     "y": 2.12,
+     "w": 3.85,
+     "h": 0.22,
+     "text": "能力层级分布",
+     "fontSize": 10.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 8.89,
+     "y": 3.18,
+     "w": 1.1,
+     "h": 0.34,
+     "text": "3",
+     "fontSize": 22,
+     "color": "#111111",
+     "bold": true,
+     "align": "center",
+     "z": 15
+    },
+    {
+     "x": 8.89,
+     "y": 3.5,
+     "w": 1.1,
+     "h": 0.2,
+     "text": "LEVELS",
+     "fontSize": 8,
+     "color": "#555555",
+     "bold": false,
+     "align": "center",
+     "z": 15
+    },
+    {
+     "x": 11.03,
+     "y": 2.45,
+     "w": 1.45,
+     "h": 0.2,
+     "text": "L1 核心  44.1%",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left",
+     "z": 15
+    },
+    {
+     "x": 11.03,
+     "y": 2.87,
+     "w": 1.45,
+     "h": 0.2,
+     "text": "L2 增强  51.1%",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left",
+     "z": 15
+    },
+    {
+     "x": 11.03,
+     "y": 3.29,
+     "w": 1.45,
+     "h": 0.2,
+     "text": "L3 专精  3.1%",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left",
+     "z": 15
+    },
+    {
+     "x": 11.03,
+     "y": 3.71,
+     "w": 1.45,
+     "h": 0.2,
+     "text": "其他  2.3%",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left",
+     "z": 15
+    },
+    {
+     "x": 8.73,
+     "y": 4.66,
+     "w": 3.85,
+     "h": 0.2,
+     "text": "关键发现",
+     "fontSize": 10.5,
+     "color": "#111111",
+     "bold": true,
+     "align": "left"
+    },
+    {
+     "x": 8.73,
+     "y": 4.9,
+     "w": 3.65,
+     "h": 0.34,
+     "text": "• 质量门控新增重叠门禁，杜绝信息遮挡",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 8.73,
+     "y": 5.45,
+     "w": 3.65,
+     "h": 0.34,
+     "text": "• 全程零 p:pic，原生可编辑形状落地",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 8.73,
+     "y": 6.0,
+     "w": 3.65,
+     "h": 0.34,
+     "text": "• 反造假约束：数据均可溯源至能力全集",
+     "fontSize": 7.5,
+     "color": "#111111",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 0.75,
+     "y": 6.68,
+     "w": 1.0,
+     "h": 0.34,
+     "text": "SO WHAT",
+     "fontSize": 11,
+     "color": "#FFFFFF",
+     "bold": true,
+     "align": "left",
+     "z": 15
+    },
+    {
+     "x": 2.2,
+     "y": 6.7,
+     "w": 9.7,
+     "h": 0.36,
+     "text": "三栏网格全景呈现：132 项能力全 REAL、468 测试门禁全绿、四层能力结构清晰 —— 可编辑、高密度、不造假三件事同时成立。",
+     "fontSize": 10,
+     "color": "#FFFFFF",
+     "bold": true,
+     "align": "left",
+     "z": 15
+    },
+    {
+     "x": 0.55,
+     "y": 7.14,
+     "w": 7.0,
+     "h": 0.22,
+     "text": "来源：CyberPPT 能力全集 v1.9 ｜ 实现状态矩阵 ｜ 能力分级自 能力全集 §3.1",
+     "fontSize": 8,
+     "color": "#555555",
+     "bold": false,
+     "align": "left"
+    },
+    {
+     "x": 11.3,
+     "y": 7.14,
+     "w": 1.5,
+     "h": 0.22,
+     "text": "03 / 04",
+     "fontSize": 9,
+     "color": "#555555",
+     "bold": false,
+     "align": "right"
+    }
+   ],
+   "shapes": [
+    {
+     "type": "rect",
+     "x": 0,
+     "y": 0,
+     "w": 13.333,
+     "h": 0.3,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E"
+    },
+    {
+     "type": "rect",
+     "x": 0.55,
+     "y": 1.56,
+     "w": 12.2,
+     "h": 0.015,
+     "fill": "#D6D6D2",
+     "line": "#D6D6D2"
+    },
+    {
+     "type": "rect",
+     "x": 0.75,
+     "y": 1.98,
+     "w": 3.85,
+     "h": 0.035,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E"
+    },
+    {
+     "type": "rect",
+     "x": 4.74,
+     "y": 1.98,
+     "w": 3.85,
+     "h": 0.035,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E"
+    },
+    {
+     "type": "rect",
+     "x": 8.73,
+     "y": 1.98,
+     "w": 3.85,
+     "h": 0.035,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E"
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 3.09,
+     "w": 1.55,
+     "h": 0.1,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 3.09,
+     "w": 1.395,
+     "h": 0.1,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 3.408,
+     "w": 1.55,
+     "h": 0.1,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 3.408,
+     "w": 1.318,
+     "h": 0.1,
+     "fill": "#B45858",
+     "line": "#B45858",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 3.727,
+     "w": 1.55,
+     "h": 0.1,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 3.727,
+     "w": 1.24,
+     "h": 0.1,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 4.046,
+     "w": 1.55,
+     "h": 0.1,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 4.046,
+     "w": 1.085,
+     "h": 0.1,
+     "fill": "#B45858",
+     "line": "#B45858",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 4.365,
+     "w": 1.55,
+     "h": 0.1,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 4.365,
+     "w": 1.008,
+     "h": 0.1,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 4.683,
+     "w": 1.55,
+     "h": 0.1,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 4.683,
+     "w": 1.008,
+     "h": 0.1,
+     "fill": "#B45858",
+     "line": "#B45858",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 5.002,
+     "w": 1.55,
+     "h": 0.1,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 5.002,
+     "w": 0.853,
+     "h": 0.1,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 5.321,
+     "w": 1.55,
+     "h": 0.1,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 2.25,
+     "y": 5.321,
+     "w": 0.853,
+     "h": 0.1,
+     "fill": "#B45858",
+     "line": "#B45858",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 4.74,
+     "y": 4.32,
+     "w": 1.063,
+     "h": 0.84,
+     "fill": "#FBEDEB",
+     "line": "#F0D9D6"
+    },
+    {
+     "type": "rect",
+     "x": 6.023,
+     "y": 4.32,
+     "w": 1.063,
+     "h": 0.84,
+     "fill": "#FBEDEB",
+     "line": "#F0D9D6"
+    },
+    {
+     "type": "rect",
+     "x": 7.307,
+     "y": 4.32,
+     "w": 1.063,
+     "h": 0.84,
+     "fill": "#FBEDEB",
+     "line": "#F0D9D6"
+    },
+    {
+     "type": "rect",
+     "x": 6.69,
+     "y": 5.54,
+     "w": 1.15,
+     "h": 0.09,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 6.69,
+     "y": 5.54,
+     "w": 1.15,
+     "h": 0.09,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 6.69,
+     "y": 5.755,
+     "w": 1.15,
+     "h": 0.09,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 6.69,
+     "y": 5.755,
+     "w": 1.15,
+     "h": 0.09,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 6.69,
+     "y": 5.97,
+     "w": 1.15,
+     "h": 0.09,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 6.69,
+     "y": 5.97,
+     "w": 1.15,
+     "h": 0.09,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 6.69,
+     "y": 6.185,
+     "w": 1.15,
+     "h": 0.09,
+     "fill": "#E3E3DE",
+     "line": "#E3E3DE"
+    },
+    {
+     "type": "rect",
+     "x": 6.69,
+     "y": 6.185,
+     "w": 1.15,
+     "h": 0.09,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E",
+     "z": 12
+    },
+    {
+     "type": "rect",
+     "x": 10.88,
+     "y": 2.48,
+     "w": 0.11,
+     "h": 0.11,
+     "fill": "#1D4ED8",
+     "line": "#1D4ED8",
+     "z": 15
+    },
+    {
+     "type": "rect",
+     "x": 10.88,
+     "y": 2.9,
+     "w": 0.11,
+     "h": 0.11,
+     "fill": "#B91C1C",
+     "line": "#B91C1C",
+     "z": 15
+    },
+    {
+     "type": "rect",
+     "x": 10.88,
+     "y": 3.32,
+     "w": 0.11,
+     "h": 0.11,
+     "fill": "#3F6212",
+     "line": "#3F6212",
+     "z": 15
+    },
+    {
+     "type": "rect",
+     "x": 10.88,
+     "y": 3.74,
+     "w": 0.11,
+     "h": 0.11,
+     "fill": "#9CA3AF",
+     "line": "#9CA3AF",
+     "z": 15
+    },
+    {
+     "type": "rect",
+     "x": 8.61,
+     "y": 4.9,
+     "w": 0.07,
+     "h": 0.28,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E"
+    },
+    {
+     "type": "rect",
+     "x": 8.61,
+     "y": 5.45,
+     "w": 0.07,
+     "h": 0.28,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E"
+    },
+    {
+     "type": "rect",
+     "x": 8.61,
+     "y": 6.0,
+     "w": 0.07,
+     "h": 0.28,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E"
+    },
+    {
+     "type": "rect",
+     "x": 0.55,
+     "y": 6.52,
+     "w": 12.2,
+     "h": 0.015,
+     "fill": "#D6D6D2",
+     "line": "#D6D6D2"
+    },
+    {
+     "type": "rect",
+     "x": 0.55,
+     "y": 6.62,
+     "w": 11.6,
+     "h": 0.52,
+     "fill": "#8B1E1E",
+     "line": "#8B1E1E"
+    }
+   ],
+   "tables": [
+    {
+     "x": 4.74,
+     "y": 2.76,
+     "w": 3.85,
+     "headers": [
+      "模块",
+      "工具",
+      "REAL"
+     ],
+     "rows": [
+      [
+       "质量门控 QG",
+       "16",
+       "100%"
+      ],
+      [
+       "核心生成 CG",
+       "13",
+       "100%"
+      ],
+      [
+       "内容保真 CT",
+       "11",
+       "100%"
+      ],
+      [
+       "专精制图 DG/IG",
+       "35",
+       "100%"
+      ],
+      [
+       "编排 OR",
+       "11",
+       "100%"
+      ]
+     ],
+     "colW": [
+      2.35,
+      0.65,
+      0.65
+     ],
+     "borderColor": "#D6D6D2",
+     "fill": "#F3F4EF",
+     "rowH": 0.235
+    }
+   ],
+   "charts": [
+    {
+     "type": "doughnut",
+     "x": 8.63,
+     "y": 2.42,
+     "w": 1.55,
+     "h": 1.9,
+     "series": [
+      {
+       "name": "层级",
+       "labels": [
+        "L1",
+        "L2",
+        "L3",
+        "其他"
+       ],
+       "values": [
+        58,
+        67,
+        4,
+        3
+       ]
+      }
+     ],
+     "colors": [
+      "#1D4ED8",
+      "#B91C1C",
+      "#3F6212",
+      "#9CA3AF"
+     ],
+     "showValue": false,
+     "showTitle": false,
+     "holeSize": 62,
+     "legendPos": "n"
+    }
+   ]
+  }
+ ]
+}

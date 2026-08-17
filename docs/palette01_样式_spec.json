@@ -1,0 +1,42 @@
+{
+  "canvas": { "width": 13.333, "height": 7.5 },
+  "slides": [
+    {
+      "bgColor": "#F3F4EF",
+      "texts": [
+        { "x": 0.76, "y": 0.38, "w": 3.0, "h": 0.30, "text": "行业研究 · 战略", "fontSize": 10, "bold": true, "color": "#8B1E1E", "align": "left" },
+        { "x": 0.76, "y": 0.62, "w": 8.0, "h": 0.55, "text": "3C 行业从\"量\"向\"价值\"驱动的高端化转型", "fontSize": 24, "bold": true, "color": "#111111", "align": "left" },
+        { "x": 0.76, "y": 1.24, "w": 7.5, "h": 0.34, "text": "电商渗透、AI 赋能与内容/直播终局重塑价值链", "fontSize": 13, "color": "#555555", "align": "left" },
+        { "x": 0.76, "y": 1.9, "w": 4.7, "h": 0.3, "text": "规模与价格带结构（万元）", "fontSize": 12, "bold": true, "color": "#111111", "align": "left" },
+        { "x": 6.15, "y": 1.9, "w": 5.0, "h": 0.3, "text": "核心结论", "fontSize": 12, "bold": true, "color": "#111111", "align": "left" },
+        { "x": 6.15, "y": 2.3, "w": 2.6, "h": 0.7, "text": "28%", "fontSize": 30, "bold": true, "color": "#8B1E1E", "align": "left" },
+        { "x": 6.15, "y": 3.0, "w": 2.6, "h": 0.3, "text": "高端价位 CAGR", "fontSize": 10, "color": "#555555", "align": "left" },
+        { "x": 6.15, "y": 3.5, "w": 2.6, "h": 0.7, "text": "45%", "fontSize": 30, "bold": true, "color": "#8B1E1E", "align": "left" },
+        { "x": 6.15, "y": 4.2, "w": 2.6, "h": 0.3, "text": "电商渠道占比", "fontSize": 10, "color": "#555555", "align": "left" },
+        { "x": 9.1, "y": 2.3, "w": 3.2, "h": 0.7, "text": "¥5.6万亿", "fontSize": 30, "bold": true, "color": "#8B1E1E", "align": "left" },
+        { "x": 9.1, "y": 3.0, "w": 3.2, "h": 0.3, "text": "2024 整体规模", "fontSize": 10, "color": "#555555", "align": "left" },
+        { "x": 9.1, "y": 3.5, "w": 3.2, "h": 0.7, "text": "3.8%", "fontSize": 30, "bold": true, "color": "#111111", "align": "left" },
+        { "x": 9.1, "y": 4.2, "w": 3.2, "h": 0.3, "text": "低端(＜2千)增速", "fontSize": 10, "color": "#555555", "align": "left" },
+        { "x": 0.76, "y": 6.14, "w": 11.3, "h": 0.85, "text": "SO WHAT：价值驱动主线明确——高端化与内容电商共振是 3C 增长的确定性来源，低端规模收缩不可避免。", "fontSize": 13, "bold": true, "color": "#FFFFFF", "align": "left", "valign": "middle" },
+        { "x": 0.76, "y": 6.98, "w": 6.0, "h": 0.3, "text": "来源：CyberPPT 能力全集 v1.7 · 数据为演示占位", "fontSize": 8, "color": "#555555", "align": "left" },
+        { "x": 11.8, "y": 6.98, "w": 0.8, "h": 0.3, "text": "02", "fontSize": 9, "color": "#555555", "align": "right" }
+      ],
+      "charts": [
+        {
+          "x": 0.76, "y": 2.3, "w": 4.7, "h": 3.2,
+          "type": "bar",
+          "title": "各价格带销售额 CAGR",
+          "labels": ["高(＞4千)", "中(2-4千)", "低(＜2千)"],
+          "values": [14, 5.6, -2],
+          "showValue": true,
+          "colors": ["#8B1E1E"]
+        }
+      ],
+      "shapes": [
+        { "type": "rect", "x": 0, "y": 0, "w": 13.333, "h": 0.28, "fill": "#8B1E1E", "line": "#8B1E1E" },
+        { "type": "rect", "x": 0.76, "y": 5.75, "w": 11.8, "h": 0.02, "fill": "#D6D6D2", "line": "#D6D6D2" },
+        { "type": "rect", "x": 0.76, "y": 6.1, "w": 11.8, "h": 0.85, "fill": "#8B1E1E", "line": "#8B1E1E" }
+      ]
+    }
+  ]
+}
