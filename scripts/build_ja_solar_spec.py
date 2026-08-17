@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 OUT = Path(sys.argv[1] if len(sys.argv) > 1
-           else "/root/work/office/ppt-ecosystem/ppt-studio/docs/ja_solar_spec.json")
+           else Path(__file__).resolve().parent.parent / "docs" / "ja_solar_spec.json")
 
 # ---- JA Solar brand palette ----
 NAVY = "#050052"

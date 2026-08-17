@@ -8,6 +8,8 @@ CyberPPT stats (per-server tool counts from 实现状态矩阵, capability level
 overlap gate before delivery.
 """
 import json
+import sys
+from pathlib import Path
 
 W, H = 13.333, 7.5
 BG = "#F3F4EF"
@@ -157,7 +159,7 @@ T(11.3, 7.14, 1.5, 0.22, "03 / 04", 9, GRAY, False, "right")
 
 slide = {"bgColor": BG, "texts": texts, "shapes": shapes, "tables": tables, "charts": charts}
 spec = {"canvas": {"width": W, "height": H}, "slides": [slide]}
-out = "/root/work/office/ppt-ecosystem/ppt-studio/docs/palette01_高密度_spec.json"
+out = Path(sys.argv[1] if len(sys.argv) > 1 else __file__).resolve().parent.parent / "docs" / "palette01_高密度_spec.json"
 with open(out, "w", encoding="utf-8") as f:
     json.dump(spec, f, ensure_ascii=False, indent=1)
 

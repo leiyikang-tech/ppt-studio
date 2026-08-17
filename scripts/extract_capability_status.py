@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import pathlib
 import re
 import sys
@@ -31,11 +32,13 @@ import sys
 SRC_DIR = pathlib.Path(__file__).resolve().parent
 SKILLS_DIR = SRC_DIR.parent / "skills"
 
-# 权威能力全集候选路径: 优先 CyberPPT (生态根), 回退 ppt-studio 本地 docs
+# 权威能力全集候选路径: 优先 ppt-studio 本地 docs, 其次 CYBERPPT_ROOT 环境变量指向的
+# CyberPPT 生态根 (能力全集.md 实际维护在 CyberPPT 仓库)。无则跳过能力对齐。
 _PPT_STUDIO_ROOT = SRC_DIR.parent
+_cyberppt_root = pathlib.Path(os.environ["CYBERPPT_ROOT"]) if os.environ.get("CYBERPPT_ROOT") else None
 _REGISTRY_CANDIDATES = [
     _PPT_STUDIO_ROOT / "docs" / "能力全集.md",              # ppt-studio 自建
-    pathlib.Path("/root/work/office/CyberPPT") / "docs" / "能力全集.md",  # CyberPPT (生态根)
+    *([_cyberppt_root / "docs" / "能力全集.md"] if _cyberppt_root else []),  # CyberPPT (生态根, 需 env)
 ]
 REGISTRY_DOC = next((p for p in _REGISTRY_CANDIDATES if p.exists()), None)
 
@@ -179,7 +182,7 @@ def collect_implemented() -> dict:
 def parse_registry_capabilities() -> dict:
     """从能力全集.md 提取已注册能力表: {cap_id: {name, skill, mcp, source, status}}."""
     cap = {}
-    if not REGISTRY_DOC.exists():
+    if not REGISTRY_DOC or not REGISTRY_DOC.exists():
         return cap
     text = REGISTRY_DOC.read_text(encoding="utf-8")
     # 匹配形如 "| CAP-XX-NNN | 名称 | skill | mcp | 来源 | 状态 |" 的行

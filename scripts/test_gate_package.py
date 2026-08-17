@@ -122,9 +122,10 @@ class GatePackagePypptxValidationTests(unittest.TestCase):
     def test_manifest_validates_green(self):
         # Build a full gate package + visual-qa supporting the elements, then run the
         # real CyberPPT validator.  Skip if the CyberPPT script is unavailable.
-        cyberscripts = Path("/root/work/office/CyberPPT/scripts")
+        cyber_root = Path(os.environ["CYBERPPT_ROOT"]) if os.environ.get("CYBERPPT_ROOT") else Path(__file__).parents[1]
+        cyberscripts = cyber_root / "scripts"
         if not (cyberscripts / "validate_pptx.py").exists():
-            self.skipTest("CyberPPT validate_pptx.py not available")
+            self.skipTest("CyberPPT validate_pptx.py not available (set CYBERPPT_ROOT)")
         tmp = Path(tempfile.mkdtemp())
         outline = tmp / "outline.json"
         outline.write_text(json.dumps(SAMPLE_OUTLINE, ensure_ascii=False), encoding="utf-8")
