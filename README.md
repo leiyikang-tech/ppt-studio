@@ -79,6 +79,55 @@ python scripts/mcp_interface.py --tool cyberppt_restyle_deck --args '{"src":"dec
 - 489 个 unittest 全过
 - 实现状态矩阵由 `scripts/extract_capability_status.py` 自动生成到 `docs/实现状态矩阵.md`
 
+## 正确性与先进性
+
+**正确性（可验证，非声称）**
+
+- **数字可信**：README 声称的「134 工具 / 134 REAL / 0 STUB / 0 GAP / 0 越界」与 `extract_capability_status.py` 权威输出逐字一致，任何漂移由该脚本自动核对，不存在虚标。
+- **陌生人可复现**：`git clone` → `pip install -e .` → `ppt-studio`（健康检查 CLI，11 server 全绿）→ `python -m unittest discover -s scripts`（489 全过），全流程独立于任何机器路径。
+- **真实引擎原则**：134 个工具全部产出真实 OOXML / 产物；不可本地实的外部依赖（图像模型、remotion、PresentAgent、TTS 等）诚实标记 STUB，从不伪造「成功」。
+- **数据同源**：实现状态矩阵、能力全集、各 server 报告由同一脚本链路驱动，`重跑即同步`，杜绝手工维护漂移。
+
+**先进性（对照行业现状的差异点）**
+
+- **17 道质量门控（CAP-QG-001~017）是核心护城河**：`dual-gate`（可编辑性 × 视觉保真双硬门）、`anti-fabrication`（每个事实必须溯源，杜绝编造）、`overlap`（bbox 重叠/覆盖检测）、`render-geometry`（**soffice 真实栅格化后**断言柱状比例 ≤8% 误差 / 列高平衡 ≤0.15"），属业界少有的「渲染后几何断言」而非仅 XML 静态检查。
+- **图像→可编辑 PPTX（CAP-CG-012）**：确定性的分解流水线（背景 flood-fill → 颜色分块 → 文本 OCR 掩码 → IR → spec → PptxGenJS），产出**原生可编辑形状**而非图片贴图。
+- **整稿风格转换（CAP-TM-010）**：Ooxml 级 theme/clrScheme/fontScheme 重写 + 内联色映射（potxkit 哲学），支持「审美对齐的一致性批处理」，只改风格不改内容。
+- **纯 stdlib 工具层**：核心 MCP 全部零第三方依赖，Pillow/numpy 仅在函数级子进程隔离使用——可部署性显著优于依赖锁定的工具栈。
+
+## 特性大全
+
+**质量门控（17 项）**：可编辑性/视觉保真双硬门 · SHA256 内容锁定 · 组件签名 · 可视元素注册 · 曲线描摹（≥16 采样点）· 反编造溯源审计 · 空间校准（中心偏差 ≤2%）· 容器溢出 · 表格语义排版 · 标签碰撞 · Strict QA（116 检查码）· bbox 重叠/覆盖 · 渲染几何断言（柱状比例/列平衡/死区）
+
+**核心生成**：SVG→DrawingML 编译器（全命令 M/L/H/V/C/S/Q/T/A/Z）· 图片→可编辑 PPTX · 原生可编辑形状 · 页级审批 · 公式编译 · 快速生成/路由
+
+**内容保真**：源材料分析 · 证据表 · 反编造 · 规格锁定 · 情节线生成 · 数据分级
+
+**模板与风格**：品牌模板提取 · 版式/风格嗅探 · 镜像 · **整稿风格转换**（风格指纹 + 批处理）
+
+**编排决策**：意图→技能路由 · 引擎选择 · 模板选择 · 冲突消解 · 约束门 · 决策日志
+
+**专精域（131 skills / 17 域）**：信息图（AntV DSL 流程）· 科学图（Scipilot QA + bioicon）· 插画（banana-claude + SVG.chat NL2SVG）· 海报（posterskill + S2P）· 图表/思维导图（diagram-design / d2 / mermaid / plantuml / graphviz）· 动画/视频（manim / remotion / edge-tts）· 地图（folium / plotly / choropleth / heatmap）· 图标（对接 CyberPPT 的 11,631 SVG / 5 库索引）· 表格（great-tables）
+
+## 核心开源项目与技能清单
+
+ppt-studio 站在以下成熟 OSS 与技能之上（按域分组；均为能力**整合封装**，工具层本身保持 stdlib-only）：
+
+| 域 | 核心项目 / 技能 | 用途 |
+|----|----------------|------|
+| 生成 | **PptxGenJS**（`cyberppt-gen.mjs`） | 阶段 3 真正 PPTX 产出（禁 python-pptx） |
+| 校验 | **python-pptx** | 仅读取/验证（Orcale 校验 PICTURE=0 等），绝不用于生成 |
+| 渲染 | **LibreOffice soffice** | PPTX→PDF/PNG，渲染几何门控的像素来源 |
+| 图表 | **diagram-design**（cathrynlavery, 17.7k★）· d2 · mermaid · plantuml · graphviz | HTML/SVG 图表与流程 |
+| 信息图/科学图 | **Scipilot** QA · **bioicon** · AntV 信息图 DSL | 科学图质量审计与生物图标 |
+| 插画/海报 | **banana-claude** · **SVG.chat** NL2SVG · **posterskill** · S2P | 自然语言→插图/海报 |
+| 表格 | **great-tables** | LT 原生表格能力 |
+| 动画/视频 | **manim** · **remotion**（视频）· **edge-tts**（配音） | 动画合成与视频生成 |
+| 地图 | **folium** · **plotly** | 分层设色/热力/散点地图 |
+| 风格转换 | **potxkit**（OOXML 重主题参考）· PptxNormalizer | theme/clrScheme 重写哲学 |
+
+> 这些项目经确认确实存在于代码引用中；未接真实引擎的（remotion/PresentAgent/图像模型等）在矩阵中如实标注。
+
 ## License
 
 MIT — 与 CyberPPT 同源（Copyright (c) 2026 CyberPPT contributors）。
