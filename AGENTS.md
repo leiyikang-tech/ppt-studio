@@ -5,7 +5,7 @@
 **Branch:** main
 
 ## OVERVIEW
-Python stdlib-only MCP tooling layer for the CyberPPT PPT ecosystem. 11 MCP servers, 134 tools, 489 unittests. No third-party deps at module top-level; Pillow/numpy are optional and subprocess-isolated. Two-layer architecture: CyberPPT (Codex Skill, `SKILL.md` specs) calls into ppt-studio (deterministic Python backend).
+Python stdlib-only MCP tooling layer for the CyberPPT PPT ecosystem. 12 MCP servers, 140 tools, 519 unittests. No third-party deps at module top-level; Pillow/numpy are optional and subprocess-isolated. Two-layer architecture: CyberPPT (Codex Skill, `SKILL.md` specs) calls into ppt-studio (deterministic Python backend).
 
 ## STRUCTURE
 ```
@@ -23,7 +23,7 @@ ppt-studio/                     # PROJECT — not a skill. No SKILL.md here.
 │   ├── extract_capability_status.py  # GENERATOR of docs/实现状态矩阵.md
 │   ├── build_*.py              # Spec/signature/lock generators
 │   └── test_*.py               # Co-located unittests (importlib-loaded)
-├── skills/                     # 17 domains × 131 SKILL.md specs. See skills/AGENTS.md
+├── skills/                     # 18 domains × 134 SKILL.md specs. See skills/AGENTS.md
 ├── docs/                       # 配置需求.md + auto-generated 实现状态矩阵.md + spec JSONs
 ├── assets/                     # icons/ and palette-samples/
 ├── agents/                     # Reserved (empty)
