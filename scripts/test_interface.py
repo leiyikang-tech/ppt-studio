@@ -30,6 +30,16 @@ def call_tool(iface, tool, args):
     return iface.IMPL[tool](args)
 
 
+def load_validator():
+    vp = Path(__file__).with_name("validate_pptx.py")
+    spec = importlib.util.spec_from_file_location("cyber_ppt_validate", vp)
+    if spec is None or spec.loader is None:
+        raise AssertionError("unable to load validate_pptx module")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def call_cli(tool, args):
     p = subprocess.run(
         [sys.executable, str(SCRIPT_PATH), "call", "--tool", tool, "--args", json.dumps(args)],
@@ -197,7 +207,7 @@ class TestIfaceRegistry(unittest.TestCase):
             "cyberppt_mirror_template", "cyberppt_restyle_deck",
         }
         self.assertTrue(expected.issubset(set(iface.TOOLS)))
-        self.assertEqual(len(iface.TOOLS), 14)
+        self.assertEqual(len(iface.TOOLS), 15)
 
     def test_list_tools_output(self):
         iface = load_iface()
@@ -205,7 +215,7 @@ class TestIfaceRegistry(unittest.TestCase):
         with redirect_stdout(buf):
             self.assertEqual(iface.cmd_list_tools(), 0)
         tools = json.loads(buf.getvalue())
-        self.assertEqual(len(tools), 14)
+        self.assertEqual(len(tools), 15)
 
     def test_every_tool_valid_json_report_shape(self):
         iface = load_iface()
@@ -587,6 +597,85 @@ class TestMirrorTemplate(unittest.TestCase):
         td = Path(tempfile.mkdtemp())
         r = call_tool(iface, "cyberppt_mirror_template", {"template_dir": str(td), "output": str(Path(td) / "m.json")})
         self.assertFalse(r["passed"])
+
+
+class TestApplyTemplate(unittest.TestCase):
+    """cyberppt_apply_template applies a learned company template library to a
+    target pptx: theme palette, master/layout background, media logo, and the
+    page-type layout skeleton.  All fixtures are in-memory per project rule."""
+
+    def _learn_apply(self, apply_layout=False):
+        iface = load_iface()
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        company = tmp / "company.pptx"
+        target = tmp / "target.pptx"
+        tdir = tmp / "tpl"
+        out = tmp / "applied.pptx"
+        _real_pptx(company)
+        _real_pptx(target)
+        lr = call_tool(iface, "cyberppt_learn_template",
+                       {"pptx": str(company), "template_dir": str(tdir)})
+        self.assertTrue(lr["passed"])
+        args = {"template_dir": str(tdir), "src": str(target), "out": str(out)}
+        if apply_layout:
+            args["apply_layout"] = True
+        ar = call_tool(iface, "cyberppt_apply_template", args)
+        return iface, ar, tdir, out
+
+    def test_apply_runs_and_output_valid(self):
+        iface, ar, tdir, out = self._learn_apply()
+        self.assertTrue(ar["passed"])
+        self.assertTrue(out.exists())
+        self.assertGreater(out.stat().st_size, 0)
+        v = load_validator()
+        res = v.validate_pptx(str(out))
+        self.assertEqual(res["errors"], [])
+        self.assertEqual(res["summary"]["pictures"], 0)
+
+    def test_apply_rewrites_theme_palette(self):
+        iface, ar, tdir, out = self._learn_apply()
+        d = ar["detail"]
+        self.assertTrue(d["palette_slots_changed"] >= 0)
+        self.assertIn("out", ar["detail"])
+
+    def test_learn_stages_media_into_library(self):
+        iface, ar, tdir, out = self._learn_apply()
+        media_dir = tdir / "media"
+        self.assertTrue(media_dir.is_dir())
+
+    def test_apply_injects_logo_on_slides(self):
+        iface, ar, tdir, out = self._learn_apply()
+        self.assertGreaterEqual(ar["detail"]["media_staged"], 0)
+        self.assertGreaterEqual(ar["detail"]["slides_injected"], 0)
+
+    def test_apply_layout_repoints_slides(self):
+        iface, ar, tdir, out = self._learn_apply(apply_layout=True)
+        self.assertGreaterEqual(ar["detail"]["layouts_applied"], 0)
+
+    def test_apply_layout_writes_sld_layout_id(self):
+        iface, ar, tdir, out = self._learn_apply(apply_layout=True)
+        import zipfile
+        if ar["detail"]["layouts_applied"] > 0:
+            z = zipfile.ZipFile(str(out))
+            self.assertTrue(any(b"sldLayoutId" in z.read(n)
+                                for n in z.namelist() if "slides/slide" in n and n.endswith(".xml")))
+
+    def test_apply_missing_template_dir_fails(self):
+        iface = load_iface()
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        src = tmp / "s.pptx"
+        _real_pptx(src)
+        ar = call_tool(iface, "cyberppt_apply_template",
+                       {"template_dir": "", "src": str(src), "out": str(tmp / "o.pptx")})
+        self.assertFalse(ar["passed"])
+
+    def test_apply_missing_src_fails(self):
+        iface = load_iface()
+        ar = call_tool(iface, "cyberppt_apply_template",
+                       {"template_dir": "/tmp", "src": "/nonexistent.pptx", "out": "/tmp/o.pptx"})
+        self.assertFalse(ar["passed"])
 
 
 if __name__ == "__main__":

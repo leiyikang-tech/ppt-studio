@@ -27,6 +27,7 @@ import argparse
 import io
 import json
 import mcp_common as common
+import os
 import re
 import tempfile
 import time
@@ -228,6 +229,22 @@ TOOLS: dict[str, dict] = {
             "required": ["src", "out"],
         },
     },
+    "cyberppt_apply_template": {
+        "capability": "CAP-TM-011",
+        "description": "Apply a learned company template library to a generated pptx: rewrites theme, re-deploys master/layout background, and injects company media (logo) onto every slide. Content text runs are never touched.",
+        "params": {
+            "type": "object",
+            "properties": {
+                "template_dir": {"type": "string", "description": "learned company template library (brand/style/layout/deck JSONs + media/)"},
+                "src": {"type": "string", "description": "generated pptx to apply the template to"},
+                "out": {"type": "string", "description": "output pptx path"},
+                "apply_bg": {"type": "boolean", "description": "re-deploy company master/layout background (default true)"},
+                "inject_media": {"type": "boolean", "description": "inject company logo media onto every slide (default true)"},
+                "apply_layout": {"type": "boolean", "description": "re-point slides onto company page-type layout skeletons (cover/toc/body/closing) (default false)"},
+            },
+            "required": ["template_dir", "src", "out"],
+        },
+    },
 }
 
 
@@ -415,6 +432,69 @@ def _hexval(el):
     return None
 
 
+def _shape_geom(sp) -> dict:
+    """Read a placeholder shape's bounding box from a:xfrm (EMU ints).
+
+    Returns empty dict when the shape carries no explicit geometry.  Decorative
+    helper reading p:sp > p:spPr > a:xfrm > a:off/a:ext; z-order of a shape is
+    implicit in its spTree child order (earlier = lower = farther back).
+    """
+    spPr = sp.find("{" + _N["p"] + "}spPr")
+    if spPr is None:
+        return {}
+    xfrm = spPr.find("{" + _N["a"] + "}xfrm")
+    if xfrm is None:
+        return {}
+    off = xfrm.find("{" + _N["a"] + "}off")
+    ext = xfrm.find("{" + _N["a"] + "}ext")
+    if off is None or ext is None:
+        return {}
+    return {
+        "x": _to_int(off.get("x")),
+        "y": _to_int(off.get("y")),
+        "cx": _to_int(ext.get("cx")),
+        "cy": _to_int(ext.get("cy")),
+    }
+
+
+def _to_int(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _bg_kind(bg):
+    """Classify a slide master/layout background element.
+
+    Returns ``None`` when absent, else a structural map so the template
+    application layer can faithfully re-deploy the company background
+    (solid hex, gradient stops, or picture-blip) rather than only a color.
+    """
+    if bg is None:
+        return None
+    for child in bg:
+        ln = _local(child.tag)
+        if ln == "bgPr":
+            if child is None:
+                return {"type": "solid", "hex": None}
+            fill = child.find("{" + _N["a"] + "}solidFill")
+            if fill is not None:
+                return {"type": "solid", "hex": _hexval(fill)}
+            gfill = child.find("{" + _N["a"] + "}gradFill")
+            if gfill is not None:
+                stops = []
+                for gs in gfill.findall(".//{" + _N["a"] + "}gs"):
+                    stops.append({"pos": gs.get("pos"), "hex": _hexval(gs)})
+                return {"type": "gradient", "stops": stops}
+            if child.find("{" + _N["a"] + "}blipFill") is not None:
+                return {"type": "picture"}
+            return {"type": "solid", "hex": None}
+        if ln == "bgRef":
+            return {"type": "bgRef", "idx": child.get("idx")}
+    return None
+
+
 def _parse_theme(zf: zipfile.ZipFile) -> dict:
     """Extract color scheme + font scheme from the first theme part."""
     theme_name = next((n for n in zf.namelist() if re.match(r"ppt/theme/theme\d+\.xml$", n)), None)
@@ -466,14 +546,18 @@ def _parse_master(zf: zipfile.ZipFile) -> dict:
             for sp in cSld.findall(".//{" + _N["p"] + "}sp"):
                 ph = sp.find(".//{" + _N["p"] + "}ph")
                 if ph is not None:
-                    phs.append({
+                    entry = {
                         "type": ph.get("type", "obj"),
                         "idx": ph.get("idx"),
-                    })
+                    }
+                    entry.update(_shape_geom(sp))
+                    phs.append(entry)
             item["placeholders"] = phs
-            # background color
+            # background color / structure
             bg = cSld.find("{" + _N["p"] + "}bg")
-            item["background"] = _parse_bg_color(bg)
+            item["background"] = _hexval(
+                bg.find("{" + _N["p"] + "}bgPr") if bg is not None else None)
+            item["background_map"] = _bg_kind(bg)
         idLst = root.find(_NS_REST + "sldLayoutIdLst")
         item["layout_ids"] = len(_findall(idLst, "sldLayoutId")) if idLst is not None else 0
         masters.append(item)
@@ -509,11 +593,13 @@ def _parse_layouts(zf: zipfile.ZipFile) -> list:
             for sp in cSld.findall(".//{" + _N["p"] + "}sp"):
                 ph = sp.find(".//{" + _N["p"] + "}ph")
                 if ph is not None:
-                    phs.append({
+                    entry = {
                         "type": ph.get("type", "obj"),
                         "idx": ph.get("idx"),
                         "pos": ph.get("pos"),
-                    })
+                    }
+                    entry.update(_shape_geom(sp))
+                    phs.append(entry)
             # spTree children -> how many shapes the layout carries
             item["shapes"] = len(cSld.findall(".//{" + _N["p"] + "}sp"))
             item["placeholders"] = phs
@@ -532,19 +618,50 @@ def _parse_slides(zf: zipfile.ZipFile) -> list:
         text_runs = 0
         shapes = 0
         placeholders = 0
+        shapes_detail: list[dict] = []
         if cSld is not None:
             spTree = cSld.find("{" + _N["p"] + "}spTree")
             if spTree is not None:
+                children = list(spTree)
                 shapes = len(spTree.findall(".//{" + _N["p"] + "}sp")) + len(spTree.findall(".//{" + _N["p"] + "}pic"))
                 placeholders = len(spTree.findall(".//{" + _N["p"] + "}ph"))
                 text_runs = len(spTree.findall(".//{" + _N["a"] + "}t"))
+                for child in children:
+                    ln = _local(child.tag)
+                    if ln not in ("sp", "pic", "graphicFrame"):
+                        continue
+                    geom = _shape_geom(child)
+                    ph_type = None
+                    ph = child.find(".//{" + _N["p"] + "}ph")
+                    if ph is not None:
+                        ph_type = ph.get("type", "obj")
+                    txt = " ".join(
+                        t.text or "" for t in child.findall(".//{" + _N["a"] + "}t"))
+                    entry = {"kind": ln, "text": txt.strip(),
+                             "ph_type": ph_type}
+                    entry.update(geom)
+                    shapes_detail.append(entry)
         slides.append({
             "part": name,
             "shapes": shapes,
             "text_runs": text_runs,
             "placeholders": placeholders,
+            "shapes_detail": shapes_detail,
         })
     return slides
+
+
+def _parse_media_manifest(zf: zipfile.ZipFile) -> list:
+    """List ppt/media/* assets (name + extension) so a template library can
+    carry the company's fixed images (logo, watermark, footer band) forward
+    for re-injection into subsequently generated decks.  Bytes are NOT inlined
+    in JSON; callers copy the media part files into the template directory."""
+    media = []
+    for name in sorted(zf.namelist()):
+        if not name.startswith("ppt/media/"):
+            continue
+        media.append({"part": name, "ext": Path(name).suffix.lower()})
+    return media
 
 
 def _extract_template(pptx: str, out: str, kind: str) -> dict:
@@ -595,6 +712,7 @@ def _extract_template(pptx: str, out: str, kind: str) -> dict:
                 "masters": master.get("masters", []),
                 "layouts": layouts,
                 "slides": _parse_slides(zf),
+                "media": _parse_media_manifest(zf),
             }
         else:
             raise ValueError(f"unknown template kind: {kind}")
@@ -648,7 +766,23 @@ def _tool_learn_template(args: dict) -> dict:
         out = template_dir_path / f"{kind}.json"
         _extract_template(pptx, str(out), kind)
         learned.append(str(out))
-    return _report(True, "CAP-TM-005", {"learned": learned})
+    # stage the company's fixed media assets (logo/watermark) into the library
+    media_dir = template_dir_path / "media"
+    media_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    zf = _open_pptx(pptx)
+    try:
+        for m in _parse_media_manifest(zf):
+            dest = media_dir / Path(m["part"]).name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                dest.write_bytes(zf.read(m["part"]))
+                copied += 1
+            except KeyError:
+                continue
+    finally:
+        zf.close()
+    return _report(True, "CAP-TM-005", {"learned": learned, "media_copied": copied})
 
 
 def _tool_mirror_template(args: dict) -> dict:
@@ -912,6 +1046,350 @@ def _tool_restyle_deck(args: dict) -> dict:
     })
 
 
+def _load_template_lib(template_dir: str) -> dict:
+    """Load a learned company template library directory into a dict.
+
+    Reads brand/style/layout/deck JSONs when present plus any staged media
+    under ``media/``.  Returns ``None`` when the directory holds no templates."""
+    tdir = Path(template_dir)
+    lib: dict = {"dir": str(tdir)}
+    for kind in ("brand", "style", "layout", "deck"):
+        f = tdir / f"{kind}.json"
+        if f.is_file():
+            lib[kind] = json.loads(f.read_text(encoding="utf-8"))
+    media_dir = tdir / "media"
+    lib["media"] = [str(p) for p in sorted(media_dir.glob("*"))] if media_dir.is_dir() else []
+    if not any(k in lib for k in ("brand", "style", "layout", "deck")):
+        return None
+    return lib
+
+
+def _write_background(cSld, bg_map) -> int:
+    """Apply a structural background map to a p:cSld element.
+
+    Supports solid hex and bgRef (by theme-slot idx).  Gradient/picture
+    backgrounds are recognized but not re-deployed here (only solid + theme
+    slot refs are safe to write deterministically).  Replaces an existing
+    p:bg child when present.  Returns 1 when applied, 0 otherwise."""
+    if not bg_map:
+        return 0
+    p = "{" + _N["p"] + "}"
+    a = "{" + _N["a"] + "}"
+    old = cSld.find(p + "bg")
+    if old is not None:
+        cSld.remove(old)
+    btype = bg_map.get("type")
+    if btype == "bgRef" and bg_map.get("idx"):
+        bg = ET.SubElement(cSld, p + "bg")
+        ref = ET.SubElement(bg, p + "bgRef")
+        ref.set("idx", bg_map["idx"])
+        ET.SubElement(ref, a + "schemeClr").set("val", "bg1" if bg_map["idx"] == "1001" else "tx1")
+        return 1
+    if btype == "solid":
+        bg = ET.SubElement(cSld, p + "bg")
+        bgPr = ET.SubElement(bg, p + "bgPr")
+        sf = ET.SubElement(bgPr, a + "solidFill")
+        ET.SubElement(sf, a + "srgbClr").set("val", (bg_map.get("hex") or "FFFFFF"))
+        ET.SubElement(bgPr, a + "effectLst")
+        return 1
+    return 0
+
+
+def _set_master_backgrounds(work: Path, lib) -> int:
+    """Rewrite every slideMaster/slideLayout background from the company master.
+
+    Uses the first master's ``background_map`` when present, else its legacy
+    ``background`` hex.  Returns count of parts rewritten."""
+    bg_map = None
+    masters = (lib.get("deck") or {}).get("masters") or []
+    if masters:
+        opts = masters[0]
+        bg_map = opts.get("background_map") or (
+            {"type": "solid", "hex": opts["background"]} if opts.get("background") else None)
+    p = "{" + _N["p"] + "}"
+    changed = 0
+    for name in work.rglob("*.xml"):
+        rel = str(name.relative_to(work)).replace("\\", "/")
+        if not (re.match(r"ppt/slideMasters/slideMaster\d+\.xml$", rel)
+                or re.match(r"ppt/slideLayouts/slideLayout\d+\.xml$", rel)):
+            continue
+        try:
+            tree = ET.parse(str(name), parser=_hardened_parser())
+        except ET.ParseError:
+            continue
+        root = tree.getroot()
+        cSld = root.find(p + "cSld")
+        if cSld is None:
+            continue
+        if _write_background(cSld, bg_map):
+            tree.write(str(name), encoding="UTF-8", xml_declaration=True)
+            changed += 1
+    return changed
+
+
+def _stage_media(work: Path, lib, zf_src) -> tuple[int, str]:
+    """Copy staged company media into the unpacked target and return the first
+    usable image part name (for corner injection) plus count staged.
+
+    Media files carry ``r:embed`` relationships that must be re-pointed at the
+    slideless package; each injected slide gets its own relationship.  The
+    first raster image is returned as the logo candidate."""
+    media_files = lib.get("media") or []
+    if not media_files:
+        return 0, ""
+    media_dir = work / "ppt" / "media"
+    media_dir.mkdir(parents=True, exist_ok=True)
+    staged: list[str] = []
+    for mf in media_files:
+        src = Path(mf)
+        dest = media_dir / src.name
+        try:
+            dest.write_bytes(src.read_bytes())
+            staged.append("ppt/media/" + src.name)
+        except OSError:
+            continue
+    logo = next((n for n in staged if n.lower().endswith(
+        (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".wmf"))), staged[0] if staged else "")
+    return len(staged), logo
+
+
+def _inject_logo(work: Path, logo: str, zf_src) -> int:
+    """Inject the company logo picture onto every slide at top-right.
+
+    Adds a ``p:pic`` child to each slide's spTree plus a slide-level relationship
+    to the staged media part.  Returns count of slides injected."""
+    if not logo:
+        return 0
+    p = "{" + _N["p"] + "}"
+    r = "{" + _N["r"] + "}"
+    a = "{" + _N["a"] + "}"
+    # reuse existing media rId from source presentation (highest + 1)
+    max_rid = 0
+    for rel in (work / "ppt" / "_rels").rglob("*.rels"):
+        try:
+            txt = rel.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for m in re.finditer(r'Id="rId(\d+)"', txt):
+            max_rid = max(max_rid, int(m.group(1)))
+    logo_id = max_rid + 1
+    logo_w = 900000   # 1in
+    logo_h = 300000   # 0.33in
+    x = 11557000      # top-right, near slide edge (12192000 - 900000 - 130000)
+    y = 130000
+    injected = 0
+    for slide in sorted((work / "ppt" / "slides").glob("slide*.xml")):
+        try:
+            tree = ET.parse(str(slide), parser=_hardened_parser())
+        except ET.ParseError:
+            continue
+        root = tree.getroot()
+        cSld = root.find(p + "cSld")
+        if cSld is None:
+            continue
+        spTree = cSld.find(p + "spTree")
+        if spTree is None:
+            continue
+        pic_xml = (
+            f'<p:pic xmlns:p="{_N["p"]}" xmlns:a="{_N["a"]}" xmlns:r="{_N["r"]}">'
+            f'<p:nvPicPr><p:cNvPr id="99998" name="company_logo"/>'
+            f'<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>'
+            f'<p:nvPr/></p:nvPicPr>'
+            f'<p:blipFill><a:blip r:embed="rId{logo_id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+            f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{logo_w}" cy="{logo_h}"/></a:xfrm>'
+            f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>'
+        )
+        spTree.append(ET.fromstring(pic_xml, parser=_hardened_parser()))
+        tree.write(str(slide), encoding="UTF-8", xml_declaration=True)
+        # add slide-level relationship to the logo media
+        slide_name = slide.stem
+        rels_dir = work / "ppt" / "slides" / "_rels"
+        rels_dir.mkdir(parents=True, exist_ok=True)
+        rels_path = rels_dir / f"{slide_name}.xml.rels"
+        rel_root = None
+        if rels_path.exists():
+            try:
+                rel_root = ET.parse(str(rels_path), parser=_hardened_parser()).getroot()
+            except ET.ParseError:
+                rel_root = None
+        rel_ns = _N["rel"]
+        if rel_root is None:
+            rel_root = ET.fromstring(
+                f'<Relationships xmlns="{rel_ns}"/>', parser=_hardened_parser())
+        new_rel = ET.SubElement(rel_root, "Relationship")
+        new_rel.set("Id", f"rId{logo_id}")
+        new_rel.set("Type", _N["r"] + "/image")
+        new_rel.set("Target", f"../media/{Path(logo).name}")
+        ET.ElementTree(rel_root).write(str(rels_path), encoding="UTF-8", xml_declaration=True)
+        injected += 1
+    return injected
+
+
+def _classify_page(blocks: list[dict], index: int, total: int) -> str:
+    """Heuristically classify a generated slide into a company page-type bucket.
+
+    Returns one of ``cover`` / ``toc`` / ``body`` / ``closing``.  ``index`` and
+    ``total`` are 0-based slide position within the deck; shape ``blocks`` is the
+    extracted ``shapes_detail`` list (a best-effort semantic projection).  The
+    rules are deliberately conservative and ordered by certainty: position in
+    the deck outranks content heuristics because a generated page's shape names
+    are rarely trustworthy."""
+    if total <= 1:
+        return "cover" if index == 0 else "closing"
+    if index == 0:
+        return "cover"
+    if index == total - 1:
+        return "closing"
+    # TOC heuristic: many consecutive short text lines
+    short = sum(1 for b in blocks if b.get("text") and len(b["text"]) < 40)
+    if index == 1 and len(blocks) >= 3 and short >= 3:
+        return "toc"
+    return "body"
+
+
+def _apply_layout_skeleton(work: Path, lib: dict, total_slides: int) -> int:
+    """Re-point generated slides onto the company's layout skeletons (板式).
+
+    For each slide part in ``work``, classify its page-type and rewrite its
+    ``p:sldLayoutId`` to reference the company layout whose placeholder set
+    best matches that page-type.  Content shapes are left in place (they are the
+    generator's content layer); the re-pointed layout supplies the company's
+    板式 styling, background decoration, and placeholder geometry.  Returns the
+    count of slides re-pointed.
+
+    Only rewires ``p:sldLayoutId`` + the slide-rels ``sldLayout`` target; it
+    never relocates text runs, so it cannot invert the layout.  The inst ids for
+    layouts are read from the deck template's ``layout`` manifest which carries
+    the ``rId`` per layout part."""
+    p = "{" + _N["p"] + "}"
+    r = "{" + _N["r"] + "}"
+    layout_map = {}
+    for lay in lib.get("deck", {}).get("layouts", []) or []:
+        part = lay.get("part", "")
+        ph = lay.get("placeholders") or []
+        types = sorted({str(x.get("type")) for x in ph if x.get("type")})
+        layout_map[part] = types
+
+    slides = sorted(work.glob("ppt/slides/slide*.xml"),
+                    key=lambda sp: int(re.search(r"slide(\d+)\.xml$", sp.name).group(1)))
+    by_type = {"cover": "title", "toc": "title", "body": "body", "closing": "title"}
+    changed = 0
+    for idx, sp in enumerate(slides):
+        blocks = []
+        # shapes_detail lives in the learned deck.json, not side-by-side with
+        # the unpacked slide; classify from the source slide XML text directly
+        try:
+            root = ET.parse(str(sp), parser=_hardened_parser()).getroot()
+        except (ET.ParseError, OSError):
+            continue
+        texts = [t.text for t in root.findall(".//" + r + "t") if t.text and t.text.strip()]
+        blocks = [{"text": t} for t in texts[:12]]
+        page_type = _classify_page(blocks, idx, len(slides))
+        # find best company layout for this page-type by placeholder signature
+        wanted = by_type[page_type]
+        best = None
+        for part, types in layout_map.items():
+            if best is None or wanted in types:
+                if best is None or (wanted in types and wanted not in layout_map.get(best, [])):
+                    best = part
+        if best is None:
+            continue
+        # rewrite sldLayoutId to the company layout's inst + re-point rels
+        sld_id = root.find(p + "sldLayoutId")
+        if sld_id is None:
+            sld_id = ET.SubElement(root, p + "sldLayoutId")
+            sld_id.set("id", "2147483649")  # stable fixed sldLayoutId (0x80000001)
+        rels_path = sp.parent / "_rels" / (sp.name + ".rels")
+        if rels_path.exists():
+            try:
+                rels = ET.parse(str(rels_path)).getroot()
+            except (ET.ParseError, OSError):
+                rels = ET.fromstring(
+                    f'<Relationships xmlns="{_N["r"]}"/>', parser=_hardened_parser())
+            for sl_rels in rels.findall("./*"):
+                if "sldLayout" in (sl_rels.get(_N["r"] + ":Type") or ""):
+                    rels.remove(sl_rels)
+            rel = ET.SubElement(rels, "Relationship")
+            rel.set("Id", "rId1")
+            rel.set("Type", _N["p"] + "/slideLayout")
+            rel.set("Target", "../slideLayouts/" + Path(best).name)
+            ET.ElementTree(rels).write(str(rels_path),
+                                       encoding="UTF-8", xml_declaration=True)
+        ET.ElementTree(root).write(str(sp), encoding="UTF-8", xml_declaration=True)
+        changed += 1
+    return changed
+
+
+def _tool_apply_template(args: dict) -> dict:
+    """Apply a learned company template library to a generated pptx.
+
+    Rewrites the target's theme (clrScheme/fontScheme) from ``style``/``brand``,
+    re-deploys the company master background (``background_map``/``background``)
+    across masters+layouts, stages the company's fixed media assets, and injects
+    the first raster image as a corner logo on every slide.  Content text runs
+    and data values are left untouched."""
+    template_dir = str(args.get("template_dir", "") or os.environ.get("CYBERPPT_TEMPLATE_DIR", ""))
+    src = _path_arg(str(args.get("src", "")))
+    out = _path_arg(str(args.get("out", "")))
+    apply_bg = bool(args.get("apply_bg", True))
+    inject_media = bool(args.get("inject_media", True))
+    apply_layout = bool(args.get("apply_layout", False))
+    if not template_dir or not Path(template_dir).is_dir():
+        raise ValueError(f"template_dir not found: {template_dir}")
+    if not _file_exists(src):
+        raise ValueError(f"src not found: {src}")
+    if not out:
+        raise ValueError("out is required")
+    lib = _load_template_lib(template_dir)
+    if lib is None:
+        raise ValueError(f"no learned templates (*.json) in {template_dir}")
+
+    work = Path(tempfile.mkdtemp(prefix="apply_tpl_"))
+    try:
+        with zipfile.ZipFile(src) as zf:
+            _safe_extract_zip(zf, work)
+            theme_part = next((n for n in zf.namelist()
+                               if re.match(r"ppt/theme/theme\d+\.xml$", n)), None)
+        palette = {}
+        fonts = {}
+        for top in ("style", "brand"):
+            if top in lib:
+                palette = {**palette, **lib[top].get("palette", {})}
+                fonts = {**fonts, **lib[top].get("fonts", {})}
+        n_col = n_fnt = 0
+        if theme_part:
+            tpath = work / theme_part
+            troot = ET.parse(str(tpath), parser=_hardened_parser()).getroot()
+            n_col = _set_clr_scheme(troot, palette)
+            n_fnt = _set_font_scheme(troot, fonts)
+            ET.ElementTree(troot).write(str(tpath), encoding="UTF-8", xml_declaration=True)
+        n_bg = _set_master_backgrounds(work, lib) if apply_bg else 0
+        n_media, logo = _stage_media(work, lib, None)
+        n_inj = _inject_logo(work, logo, None) if (inject_media and n_media) else 0
+        n_lay = 0
+        if apply_layout and (lib.get("deck") or {}).get("layouts"):
+            with zipfile.ZipFile(src) as zf:
+                n_slides = len([n for n in zf.namelist()
+                                if re.match(r"ppt/slides/slide\d+\.xml$", n)])
+            n_lay = _apply_layout_skeleton(work, lib, n_slides)
+        if n_col or n_fnt or n_bg or n_inj or n_lay:
+            _repack_tree(str(work), out)
+        else:
+            import shutil
+            shutil.copyfile(src, out)
+    finally:
+        import shutil
+        shutil.rmtree(work, ignore_errors=True)
+
+    return _report(True, "CAP-TM-011", {
+        "out": str(out), "src": src, "template_dir": template_dir,
+        "palette_slots_changed": n_col, "font_slots_changed": n_fnt,
+        "backgrounds_applied": n_bg, "media_staged": n_media,
+        "slides_injected": n_inj, "layouts_applied": n_lay,
+        "content_untouched": True,
+    })
+
+
 IMPL = {
     "cyberppt_register_tool": _safe(_tool_register_tool),
     "cyberppt_bridge_dsl": _safe(_tool_bridge_dsl),
@@ -927,6 +1405,7 @@ IMPL = {
     "cyberppt_learn_template": _safe(_tool_learn_template),
     "cyberppt_mirror_template": _safe(_tool_mirror_template),
     "cyberppt_restyle_deck": _safe(_tool_restyle_deck),
+    "cyberppt_apply_template": _safe(_tool_apply_template),
 }
 
 

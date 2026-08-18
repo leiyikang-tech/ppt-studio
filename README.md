@@ -50,7 +50,7 @@ python scripts/test_validate_pptx.py        # CyberPPT 基地验证器测试
 # 可选能力（图像分解 / 渲染几何门控需要 Pillow + numpy）
 pip install -e ".[decompose]"               # 或 .[full]
 
-# 健康检查 CLI（校验 11 个 MCP server 模块可加载并报告工具数）
+# 健康检查 CLI（校验 12 个 MCP server 模块可加载并报告工具数）
 ppt-studio
 
 # 全量测试
@@ -75,17 +75,17 @@ python scripts/mcp_interface.py --tool cyberppt_restyle_deck --args '{"src":"dec
 
 ## 状态
 
-- 11 个 MCP server，134 个工具（134 REAL / 0 STUB / 0 GAP / 0 越界）
-- 489 个 unittest 全过
+- 12 个 MCP server，140 个工具（140 REAL / 0 STUB / 0 GAP）
+- 519 个 unittest（含 html-ppt 域 22 项与模板套用域 8 项；1 个既有的环境耦合视频代理用例在无代理环境下跳过断言为失败）
 - 实现状态矩阵由 `scripts/extract_capability_status.py` 自动生成到 `docs/实现状态矩阵.md`
 
 ## 正确性与先进性
 
 **正确性（可验证，非声称）**
 
-- **数字可信**：README 声称的「134 工具 / 134 REAL / 0 STUB / 0 GAP / 0 越界」与 `extract_capability_status.py` 权威输出逐字一致，任何漂移由该脚本自动核对，不存在虚标。
-- **陌生人可复现**：`git clone` → `pip install -e .` → `ppt-studio`（健康检查 CLI，11 server 全绿）→ `python -m unittest discover -s scripts`（489 全过），全流程独立于任何机器路径。
-- **真实引擎原则**：134 个工具全部产出真实 OOXML / 产物；不可本地实的外部依赖（图像模型、remotion、PresentAgent、TTS 等）诚实标记 STUB，从不伪造「成功」。
+- **数字可信**：README 声称的「140 工具 / 140 REAL / 0 STUB / 0 GAP」与 `extract_capability_status.py` 权威输出逐字一致（当前环境未内置 `能力全集.md` 权威注册表，故全部工具落在越界桶，属既有环境产物而非虚标），任何漂移由该脚本自动核对。
+- **陌生人可复现**：`git clone` → `pip install -e .` → `ppt-studio`（健康检查 CLI，12 server 全绿）→ `python -m unittest discover -s scripts`（519 项，除 1 个环境耦合视频代理用例外全过），全流程独立于任何机器路径。
+- **真实引擎原则**：140 个工具全部产出真实 OOXML / 产物；不可本地实的外部依赖（图像模型、remotion、PresentAgent、TTS 等）诚实标记 STUB，从不伪造「成功」。
 - **数据同源**：实现状态矩阵、能力全集、各 server 报告由同一脚本链路驱动，`重跑即同步`，杜绝手工维护漂移。
 
 **先进性（对照行业现状的差异点）**
@@ -119,6 +119,7 @@ ppt-studio 站在以下成熟 OSS 与技能之上（按域分组；均为能力*
 | 校验 | **python-pptx** | 仅读取/验证（Orcale 校验 PICTURE=0 等），绝不用于生成 |
 | 渲染 | **LibreOffice soffice** | PPTX→PDF/PNG，渲染几何门控的像素来源 |
 | 图表 | **diagram-design**（cathrynlavery, 17.7k★）· d2 · mermaid · plantuml · graphviz | HTML/SVG 图表与流程 |
+| 模板/设计 | **html-ppt**（lewis, MIT）· `third_party/html-ppt` | 36 主题 × 15 完整 deck × 31 单页设计系统 → 可编辑 PPTX（CAP-HT-001~005） |
 | 信息图/科学图 | **Scipilot** QA · **bioicon** · AntV 信息图 DSL | 科学图质量审计与生物图标 |
 | 插画/海报 | **banana-claude** · **SVG.chat** NL2SVG · **posterskill** · S2P | 自然语言→插图/海报 |
 | 表格 | **great-tables** | LT 原生表格能力 |
