@@ -21,9 +21,11 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import mcp_common as common
@@ -32,6 +34,13 @@ import engine_host as eh
 import svg_pptx_editable as svgpptx
 
 SCHEMA = "cyberppt.diagram.v1"
+
+# diagram-design 子模块 (third_party/diagram-design/) —— 由 scripts/ 解析到项目根下的
+# third_party 目录, 供 import drawio/mermaid 时以子进程调用其提取脚本。
+_SUBMODULE_DIR = Path(__file__).resolve().parent.parent / "third_party" / "diagram-design"
+_DRAWIO_EXTRACT = _SUBMODULE_DIR / "skills" / "diagram-design" / "scripts" / "drawio_extract.py"
+_MERMAID_EXTRACT = _SUBMODULE_DIR / "skills" / "diagram-design" / "scripts" / "mermaid_extract.py"
+_EXTRACT_TIMEOUT = 30  # 提取仅为 XML/文本解析, 30s 足够
 
 DIAGRAM_TYPES = [
     "architecture", "flowchart", "data-flow", "hierarchy", "comparison", "timeline",
@@ -237,7 +246,8 @@ def _tool_editorial(args: dict) -> dict:
     nodes = [ln.strip("- ").strip() for ln in desc.splitlines() if ln.strip("- ").strip()]
     if not nodes:
         nodes = [desc]
-    detail = {"type": dtype, "title": title, "engine": "cathrynlavery/diagram-design", "nodes": len(nodes)}
+    engine = "cathrynlavery/diagram-design" if _DRAWIO_EXTRACT.is_file() else "ppt-studio/stub"
+    detail = {"type": dtype, "title": title, "engine": engine, "nodes": len(nodes)}
     out = str(args.get("output", "") or "")
     if out:
         p = Path(out)
@@ -268,23 +278,89 @@ def _tool_brand_diagram(args: dict) -> dict:
     return _report(True, "CAP-DG-002", detail)
 
 
+def _run_extract(script: Path, target: Path, extra_args: list[str] | None = None):
+    """Run a diagram-design extract script as a subprocess.
+
+    Returns parsed JSON on success, None when the script is missing, exits
+    non-zero, times out, or emits unparsable output.
+    """
+    if not script.is_file():
+        return None
+    cmd = [sys.executable, str(script), str(target), "--json"]
+    if extra_args:
+        cmd.extend(extra_args)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_EXTRACT_TIMEOUT)
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
+def _materialize_input(content: str, suffix: str) -> tuple[Path, bool]:
+    """Pass a file through as-is, or write raw content to a temp file.
+
+    Returns (path, cleanup) — cleanup True when a temp file was created.
+    """
+    text = content.strip()
+    if text.startswith("<") or text.startswith("graph") or text.startswith("flowchart") \
+            or text.startswith("sequenceDiagram") or text.startswith("stateDiagram") \
+            or text.startswith("erDiagram") or text.startswith("%%") or "```" in text:
+        fd, name = tempfile.mkstemp(dir=tempfile.gettempdir(), suffix=suffix)
+        os.close(fd)
+        p = Path(name)
+        p.write_text(content, encoding="utf-8")
+        return p, True
+    return Path(content), False
+
+
 def _tool_import_drawio(args: dict) -> dict:
+    import re as _re
     upload = str(args.get("upload", "")).strip()
     if not upload:
         raise ValueError("upload is required")
+    if _DRAWIO_EXTRACT.is_file():
+        target, cleanup = _materialize_input(upload, ".drawio")
+        try:
+            data = _run_extract(_DRAWIO_EXTRACT, target)
+        finally:
+            if cleanup:
+                target.unlink(missing_ok=True)
+        if data is not None:
+            pages = data.get("pages") or []
+            if pages:
+                nodes = pages[0].get("nodes") or []
+                labels = [n.get("label") for n in nodes if n.get("label")]
+                detail = {
+                    "mode": "redraw-not-convert",
+                    "parsed_cells": len(nodes),
+                    "analysis": pages[0].get("analysis"),
+                    "extractor": "diagram-design/drawio_extract",
+                }
+                if labels:
+                    detail["discovered_labels"] = labels[:20]
+                return _report(True, "CAP-DG-003", detail)
+    # Fallback: 简单 regex 解析 (子模块不可用/提取失败时)
     if upload.lstrip().startswith("<") and "mxGraphModel" in upload:
-        import re as _re
         cells = _re.findall(r'<mxCell[^>]*id="([^"]+)"[^>]*value="([^"]*)"[^>]*style="([^"]*)"', upload)
         detail = {"mode": "redraw-not-convert", "parsed_cells": len(cells), "cells": [{"id": c[0], "value": c[1], "style": c[2]} for c in cells[:20]]}
         labels = [c[1] for c in cells if c[1]]
         if labels:
             detail["discovered_labels"] = labels[:20]
+        detail["extractor"] = "ppt-studio/fallback-parser"
         return _report(True, "CAP-DG-003", detail)
-    return _report(True, "CAP-DG-003", {"mode": "redraw-not-convert", "upload": upload, "note": "非 mxGraph XML, 交付重绘流程"})
+    return _report(True, "CAP-DG-003", {"mode": "redraw-not-convert", "upload": upload, "note": "非 mxGraph XML, 交付重绘流程", "extractor": "ppt-studio/fallback-parser"})
 
 
 def _parse_mermaid_graph(src: str) -> tuple:
-    """解析 mermaid graph 语法 (graph TD; A-->B) → (nodes, edges). 失败返回空。"""
+    """解析 mermaid graph 语法 (graph TD; A-->B) → (nodes, edges). 失败返回空.
+
+    保留作 fallback —— 仅当 diagram-design 子模块的 mermaid_extract 缺失或失败时使用。
+    """
     import re as _re
     nodes, edges = [], []
     for line in src.replace(";", "\n").splitlines():
@@ -306,7 +382,10 @@ def _parse_mermaid_graph(src: str) -> tuple:
 
 
 def _mermaid_svg(nodes: list, edges: list) -> str:
-    """把 mermaid 节点/边渲染为真实 SVG 流程图 (横向布局)。"""
+    """把 mermaid 节点/边渲染为真实 SVG 流程图 (横向布局).
+
+    保留作 fallback —— 仅当 diagram-design 子模块不可用时由 import/render 使用。
+    """
     if not nodes:
         return '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="80"></svg>'
     w, h, bx, by = 960, 720, 180, 90
@@ -331,10 +410,34 @@ def _tool_import_mermaid(args: dict) -> dict:
     mermaid = str(args.get("mermaid", "")).strip()
     if not mermaid:
         raise ValueError("mermaid source is required")
+    if _MERMAID_EXTRACT.is_file():
+        target, cleanup = _materialize_input(mermaid, ".mmd")
+        try:
+            data = _run_extract(_MERMAID_EXTRACT, target)
+        finally:
+            if cleanup:
+                target.unlink(missing_ok=True)
+        if data is not None:
+            diagrams = data.get("diagrams") or []
+            if diagrams:
+                d = diagrams[0]
+                nodes = d.get("nodes") or []
+                edges = d.get("edges") or []
+                item = {
+                    "mode": "redraw-not-convert",
+                    "src_scale": len(mermaid),
+                    "kind": d.get("kind"),
+                    "nodes": [n.get("label") or n.get("id") for n in nodes],
+                    "edges": [[e.get("source"), e.get("target")] for e in edges],
+                    "analysis": d.get("analysis"),
+                    "extractor": "diagram-design/mermaid_extract",
+                }
+                return _report(True, "CAP-DG-004", item)
+    # Fallback: 简单 regex 解析 (子模块不可用/提取失败时)
     nodes, edges = _parse_mermaid_graph(mermaid)
     if not nodes:
         raise ValueError("mermaid source contains no 'graph' node/edge definitions")
-    item = {"mode": "redraw-not-convert", "src_scale": len(mermaid), "nodes": nodes, "edges": edges}
+    item = {"mode": "redraw-not-convert", "src_scale": len(mermaid), "nodes": nodes, "edges": edges, "extractor": "ppt-studio/fallback-parser"}
     svg_path = str(args.get("output", "") or "")
     if svg_path:
         p = Path(svg_path)
