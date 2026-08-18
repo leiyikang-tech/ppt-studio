@@ -1,3 +1,6 @@
 [submodule "third_party/diagram-design"]
 	path = third_party/diagram-design
 	url = https://github.com/cathrynlavery/diagram-design.git
+[submodule "third_party/html-ppt"]
+	path = third_party/html-ppt
+	url = https://github.com/lewislulu/html-ppt-skill.git

@@ -54,6 +54,7 @@ SERVERS = [
     "mcp_diagram",
     "mcp_motion",
     "mcp_mapping",
+    "mcp_htmlppt",
 ]
 
 # 已知真正产出产物的 server (调用底层编译器/脚本), 其余为契约存根
@@ -64,6 +65,7 @@ REAL_SERVERS = {
     "mcp_content": "build_content_lock + build_component_signature (复用)",
     "mcp_interface": "manifest 生成/校验 (复用模块A/B)",
     "mcp_orchestrate": "编排决策引擎(意图→技能/引擎/模板路由, 冲突消解, 约束门, 决策日志)",
+    "mcp_htmlppt": "html_ppt_engine.py(theme token 解析 + HTML 语义块→原生 OOXML) + svg_pptx_editable.py(每页可编辑原生形状,零 p:pic), 复刻 html-ppt(MIT) 36 主题 × 15 模板设计系统",
 }
 
 # per-tool REAL 覆盖: 单个 server 内部分工具接入真实渲染引擎 (server 级默认 STUB 时用)

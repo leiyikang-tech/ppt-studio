@@ -21,6 +21,7 @@ SERVERS = [
     "mcp_motion",
     "mcp_mapping",
     "mcp_assets",
+    "mcp_htmlppt",
 ]
 
 
