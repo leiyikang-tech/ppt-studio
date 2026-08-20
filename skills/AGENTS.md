@@ -1,7 +1,7 @@
 # SKILLS LAYER
 
 ## OVERVIEW
-135 AI-agent-interpretable Skill specs across 19 domains. Each skill = one directory containing exactly one SKILL.md. No code — only declarative specifications that call into scripts/mcp_*.py tools.
+140 AI-agent-interpretable Skill specs across 19 domains. Each skill = one directory containing exactly one SKILL.md. No code — only declarative specifications that call into scripts/mcp_*.py tools.
 
 ## STRUCTURE
 ```
@@ -18,13 +18,13 @@ skills/                         # spec layer; no .py files
 ├── animation/        (7, CAP-AN) — motion/animation
 ├── illustration/     (6, CAP-IL) — illustration / media
 ├── video/            (6, CAP-VD) — video
-├── poster/           (5, CAP-PS) — poster / media
+├── poster/           (6, CAP-PS) — poster / media
 ├── table/            (5, CAP-TB) — table / assets
 ├── orchestration/    (7, CAP-OR) — orchestration
 ├── map/              (4, CAP-MP) — map generation
-├── icon/             (3, CAP-IC) — icon / assets
+├── icon/             (6, CAP-IC + CAP-GR) — icon & gradient / assets
 └── htmlppt/          (1, CAP-HT) — html-ppt design-system render
-    └── design/       (1, CAP-DR) — design-rule apply (ai-design-skills complement)
+    └── design/       (2, CAP-DR) — design-rule apply + hero text gradient
 ```
 
 ## SKILL.md TEMPLATE

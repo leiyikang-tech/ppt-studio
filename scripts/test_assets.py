@@ -53,9 +53,10 @@ class TestRegistry(unittest.TestCase):
             "cyberppt_search_icon", "cyberppt_sync_icon", "cyberppt_build_icon_index",
             "cyberppt_generate_table", "cyberppt_style_table", "cyberppt_conditional_format_table",
             "cyberppt_bind_table_data", "cyberppt_embed_table",
+            "cyberppt_search_gradient", "cyberppt_gradient_detail", "cyberppt_gradient_palette",
         }
         self.assertTrue(expected.issubset(set(assets.TOOLS)))
-        self.assertEqual(len(assets.TOOLS), 8)
+        self.assertEqual(len(assets.TOOLS), 11)
 
     def test_list_tools_output(self):
         assets = load_assets()
@@ -63,7 +64,7 @@ class TestRegistry(unittest.TestCase):
         with redirect_stdout(buf):
             self.assertEqual(assets.cmd_list_tools(), 0)
         tools = json.loads(buf.getvalue())
-        self.assertEqual(len(tools), 8)
+        self.assertEqual(len(tools), 11)
 
     def test_every_tool_valid_report_shape(self):
         assets = load_assets()
@@ -288,6 +289,101 @@ class TestSkillMcpConsistency(unittest.TestCase):
         inproc = call_tool(load_assets(), "cyberppt_generate_table", {"rows": [[1], [2]]})
         subproc = call_cli("cyberppt_generate_table", {"rows": [[1], [2]]})
         self.assertEqual(inproc["detail"]["row_count"], subproc["detail"]["row_count"])
+
+
+class TestGradientSearch(unittest.TestCase):
+    def setUp(self):
+        self.assets = load_assets()
+        if not self.assets.GRADIENT_DB.is_file():
+            self.skipTest("gradient DB not present")
+
+    def test_search_by_mood(self):
+        result = call_tool(self.assets, "cyberppt_search_gradient", {"mood": "warm"})
+        self.assertTrue(result["passed"])
+        self.assertEqual(result["detail"]["mood"], "warm")
+        self.assertGreaterEqual(result["detail"]["total"], 1)
+
+    def test_search_by_query(self):
+        result = call_tool(self.assets, "cyberppt_search_gradient", {"query": "aurora"})
+        self.assertTrue(result["passed"])
+        ids = {h["id"] for h in result["detail"]["hits"]}
+        self.assertTrue(ids)
+
+    def test_search_with_category_mood(self):
+        result = call_tool(self.assets, "cyberppt_search_gradient", {"category": "aura", "dark": True})
+        self.assertTrue(result["passed"])
+        for h in result["detail"]["hits"]:
+            self.assertEqual(h["category"], "aura")
+            self.assertTrue(h["dark"])
+
+    def test_missing_db_fails(self):
+        result = call_tool(self.assets, "cyberppt_search_gradient", {"index": "/missing/gradients.json"})
+        self.assertFalse(result["passed"])
+
+
+class TestGradientDetail(unittest.TestCase):
+    def setUp(self):
+        self.assets = load_assets()
+        if not self.assets.GRADIENT_DB.is_file():
+            self.skipTest("gradient DB not present")
+
+    def test_detail_known_id(self):
+        result = call_tool(self.assets, "cyberppt_gradient_detail", {"id": "aurora-borealis"})
+        self.assertTrue(result["passed"])
+        g = result["detail"]["gradient"]
+        self.assertEqual(g["id"], "aurora-borealis")
+        self.assertTrue(g["dark"])
+        self.assertGreaterEqual(len(g["layers"]), 1)
+
+    def test_missing_id_fails(self):
+        result = call_tool(self.assets, "cyberppt_gradient_detail", {"id": ""})
+        self.assertFalse(result["passed"])
+
+    def test_unknown_id_fails(self):
+        result = call_tool(self.assets, "cyberppt_gradient_detail", {"id": "no-such-gradient"})
+        self.assertFalse(result["passed"])
+
+
+class TestGradientPalette(unittest.TestCase):
+    def setUp(self):
+        self.assets = load_assets()
+        if not self.assets.GRADIENT_DB.is_file():
+            self.skipTest("gradient DB not present")
+
+    def test_palette_extraction(self):
+        result = call_tool(self.assets, "cyberppt_gradient_palette", {"id": "ember-glow"})
+        self.assertTrue(result["passed"])
+        pal = result["detail"]["palette"]
+        self.assertIsInstance(pal, list)
+        self.assertGreaterEqual(len(pal), 1)
+        self.assertTrue(all(c.startswith("#") for c in pal))
+
+    def test_palette_excludes_white_base(self):
+        result = call_tool(self.assets, "cyberppt_gradient_palette", {"id": "ember-glow"})
+        pal = result["detail"]["palette"]
+        self.assertNotIn("#ffffff", pal)
+        self.assertNotIn(result["detail"]["base"], pal)
+
+    def test_max_stops_cap(self):
+        result = call_tool(self.assets, "cyberppt_gradient_palette", {"id": "aurora-borealis", "max_stops": 3})
+        self.assertTrue(result["passed"])
+        self.assertLessEqual(len(result["detail"]["palette"]), 3)
+
+    def test_bad_max_stops_fails(self):
+        result = call_tool(self.assets, "cyberppt_gradient_palette", {"id": "ember-glow", "max_stops": 0})
+        self.assertFalse(result["passed"])
+
+
+class TestGradientCliContract(unittest.TestCase):
+    def test_search_cli_matches_inproc(self):
+        inproc = call_tool(load_assets(), "cyberppt_search_gradient", {"mood": "cool"})
+        sub = call_cli("cyberppt_search_gradient", {"mood": "cool"})
+        self.assertEqual(inproc["detail"]["total"], sub["detail"]["total"])
+
+    def test_palette_cli_matches_inproc(self):
+        inproc = call_tool(load_assets(), "cyberppt_gradient_palette", {"id": "golden-hour"})
+        sub = call_cli("cyberppt_gradient_palette", {"id": "golden-hour"})
+        self.assertEqual(inproc["detail"]["palette"], sub["detail"]["palette"])
 
 
 if __name__ == "__main__":

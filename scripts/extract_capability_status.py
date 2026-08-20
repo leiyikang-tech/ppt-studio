@@ -123,6 +123,7 @@ REAL_TOOLS = {
         "cyberppt_create_illustration": "配置驱动图像模型 → 真实 PNG (需 IMAGE_MODEL_API_KEY)",
         "cyberppt_create_brand_illustration": "配置驱动图像模型(品牌调色板) → 真实 PNG",
         "cyberppt_skill_to_poster": "本地智能体执行海报 skill (hermes/opencode)",
+        "cyberppt_poster_gradient_background": "Aura 渐变→blend-mode 背景 SVG (多层 mix-blend-mode + 高斯模糊)",
     },
     "mcp_motion": {
         "cyberppt_apply_transition": "真实 OOXML <p:transition>",

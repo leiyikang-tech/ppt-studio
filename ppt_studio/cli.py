@@ -22,6 +22,7 @@ SERVERS = [
     "mcp_mapping",
     "mcp_assets",
     "mcp_htmlppt",
+    "mcp_designrule",
 ]
 
 

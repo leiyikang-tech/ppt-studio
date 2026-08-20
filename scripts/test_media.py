@@ -45,10 +45,10 @@ class TestRegistry(unittest.TestCase):
             "cyberppt_create_illustration", "cyberppt_manage_illustration_style", "cyberppt_list_illustration_templates",
             "cyberppt_create_brand_illustration", "cyberppt_nl2svg_illustration", "cyberppt_embed_illustration",
             "cyberppt_create_poster", "cyberppt_select_poster_layout", "cyberppt_skill_to_poster",
-            "cyberppt_check_poster_overflow", "cyberppt_poster_to_slide",
+            "cyberppt_check_poster_overflow", "cyberppt_poster_to_slide", "cyberppt_poster_gradient_background",
         }
         self.assertTrue(expected.issubset(set(media.TOOLS)))
-        self.assertEqual(len(media.TOOLS), 11)
+        self.assertEqual(len(media.TOOLS), 12)
 
     def test_list_tools_output(self):
         media = load_media()
@@ -56,7 +56,7 @@ class TestRegistry(unittest.TestCase):
         with redirect_stdout(buf):
             self.assertEqual(media.cmd_list_tools(), 0)
         tools = json.loads(buf.getvalue())
-        self.assertEqual(len(tools), 11)
+        self.assertEqual(len(tools), 12)
 
     def test_every_tool_valid_report_shape(self):
         media = load_media()
@@ -250,6 +250,62 @@ class TestRealEngines(unittest.TestCase):
             r = call_tool(media, "cyberppt_check_poster_overflow", {"spec_path": str(p)})
             self.assertFalse(r["passed"])
             self.assertEqual(r["detail"]["overflow_scan"], "overflow")
+
+
+class TestGradientBackground(unittest.TestCase):
+    def _db(self):
+        media = load_media()
+        if not media._AURA_DB.is_file():
+            self.skipTest("gradient DB not present")
+        return media
+
+    def test_produces_blend_svg(self):
+        media = self._db()
+        res = call_tool(media, "cyberppt_poster_gradient_background", {"gradient_id": "aurora-borealis"})
+        self.assertTrue(res["passed"])
+        svg = res["detail"]["svg"]
+        self.assertTrue(svg.lstrip().startswith("<svg"))
+        self.assertIn("mix-blend-mode", svg)
+        self.assertIn("feGaussianBlur", svg)
+        self.assertFalse(res["detail"]["editable_text"])
+
+    def test_layer_count_and_base(self):
+        media = self._db()
+        res = call_tool(media, "cyberppt_poster_gradient_background", {"gradient_id": "aurora-borealis"})
+        detail = res["detail"]
+        self.assertEqual(detail["layers"], 6)
+        self.assertIn('<rect width="1920" height="1080" fill="#020509"/>', detail["svg"])
+
+    def test_writes_svg_file(self):
+        media = self._db()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "bg.svg"
+            res = call_tool(media, "cyberppt_poster_gradient_background", {"gradient_id": "ember-glow", "output": str(out)})
+            self.assertTrue(res["passed"])
+            self.assertTrue(out.is_file())
+            self.assertTrue(out.read_text(encoding="utf-8").lstrip().startswith("<svg"))
+
+    def test_unknown_gradient_fails(self):
+        media = self._db()
+        res = call_tool(media, "cyberppt_poster_gradient_background", {"gradient_id": "nope"})
+        self.assertFalse(res["passed"])
+
+    def test_bad_dimensions_fail(self):
+        media = self._db()
+        res = call_tool(media, "cyberppt_poster_gradient_background", {"gradient_id": "ember-glow", "width": 0})
+        self.assertFalse(res["passed"])
+
+    def test_missing_gradient_id_fails(self):
+        media = self._db()
+        res = call_tool(media, "cyberppt_poster_gradient_background", {})
+        self.assertFalse(res["passed"])
+
+    def test_cli_matches_inproc(self):
+        media = self._db()
+        args = {"gradient_id": "arctic-frost"}
+        inproc = call_tool(media, "cyberppt_poster_gradient_background", args)
+        subproc = call_cli("cyberppt_poster_gradient_background", args)
+        self.assertEqual(inproc["detail"]["svg"], subproc["detail"]["svg"])
 
 
 if __name__ == "__main__":

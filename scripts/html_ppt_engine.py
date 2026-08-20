@@ -74,12 +74,12 @@ def _hex6(value: str) -> str | None:
     return m.group(1).upper()
 
 
-def _gradient_colors(value: str) -> list[str]:
-    """Return the first two hexadecimal colors found in a gradient frame."""
+def _gradient_colors(value: str, max_colors: int = 8) -> list[str]:
+    """Return up to `max_colors` hexadecimal colors found in a gradient frame."""
     if "gradient" not in value.lower() and value.lstrip().startswith("linear-gradient") is False \
             and "linear-gradient" not in value:
         return []
-    return [_hex6(c) for c in re.findall(r"#[0-9a-fA-F]{6}", value) if _hex6(c)][:2]
+    return [_hex6(c) for c in re.findall(r"#[0-9a-fA-F]{6}", value) if _hex6(c)][:max_colors]
 
 
 def load_theme(css_text: str | None = None, css_path: str | None = None) -> dict:
@@ -111,11 +111,11 @@ def load_theme(css_text: str | None = None, css_path: str | None = None) -> dict
         if h:
             out[name] = h
 
-    # gradient token pairs
+    # gradient token colors (N-color gradients supported)
     for name in ("grad", "grad-soft"):
         if name in tokens:
             colors = _gradient_colors(tokens[name])
-            if len(colors) == 2:
+            if len(colors) >= 2:
                 out[name] = colors
             display = _gradient_colors(tokens[name])
             if display:
@@ -409,21 +409,24 @@ def _text_shape(sid: int, name: str, x_in: float, y_in: float, w_in: float, h_in
 
 
 def _gradient_fill(grad_colors: list[str], angle_deg: float = 135.0) -> str:
-    """Build an <a:gradFill> from two hex colors, ang in degrees (SVG-135 → DrawingML 90-axis)."""
+    """Build an <a:gradFill> from N hex colors (>=1), ang in degrees (SVG-135 → DrawingML 90-axis)."""
     if not grad_colors or len(grad_colors) < 1:
         return ""
-    if len(grad_colors) == 1:
-        grad_colors = [grad_colors[0], grad_colors[0]]
-    c0, c1 = [c.lstrip("#").upper() for c in grad_colors[:2]]
+    rgbs = [c.lstrip("#").upper() for c in grad_colors if c]
+    if len(rgbs) == 1:
+        rgbs = [rgbs[0], rgbs[0]]
     # DrawingML angle: 0 = right, convention 5400000 = down-left diag for 45deg.
     # Map a CSS 135deg (up-right) onto a nice diagonal: use 5400000 (~90°).
-    ang = 5400000
+    n = len(rgbs)
+    stops = "".join(
+        f'<a:gs pos="{round(i * 100000 / (n - 1))}"><a:srgbClr val="{rgbs[i]}"/></a:gs>'
+        for i in range(n)
+    )
     return (
         '<a:gradFill rotWithShape="1"><a:gsLst>'
-        f'<a:gs pos="0"><a:srgbClr val="{c0}"/></a:gs>'
-        f'<a:gs pos="100000"><a:srgbClr val="{c1}"/></a:gs>'
+        f'{stops}'
         '</a:gsLst>'
-        f'<a:lin ang="{ang}" scaled="1"/></a:gradFill>'
+        f'<a:lin ang="5400000" scaled="1"/></a:gradFill>'
     )
 
 

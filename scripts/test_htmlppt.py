@@ -241,5 +241,51 @@ class TestServeSmoke(unittest.TestCase):
         self.assertEqual(len(tools), 5)
 
 
+class TestGradientFill(unittest.TestCase):
+    def test_single_color_is_duplicated(self):
+        eng = load_engine()
+        xml = eng._gradient_fill(["#00d5ff"])
+        self.assertEqual(xml.count("<a:gs "), 2)
+        self.assertIn('pos="0"', xml)
+        self.assertIn('pos="100000"', xml)
+
+    def test_two_color_backward_compat(self):
+        eng = load_engine()
+        xml = eng._gradient_fill(["#ff8a3d", "#b74d00"])
+        self.assertEqual(xml.count("<a:gs "), 2)
+        self.assertIn('val="FF8A3D"', xml)
+        self.assertIn('val="B74D00"', xml)
+
+    def test_n_color_first_last_positions(self):
+        eng = load_engine()
+        xml = eng._gradient_fill(["#ff8a3d", "#ffc94d", "#ff3d77", "#b74d00"])
+        self.assertEqual(xml.count("<a:gs "), 4)
+        self.assertIn('pos="0"', xml)
+        self.assertIn('pos="100000"', xml)
+
+    def test_n_color_segments_are_monotonic(self):
+        eng = load_engine()
+        xml = eng._gradient_fill(["#111111", "#222222", "#333333", "#444444", "#555555"])
+        pos = [int(m) for m in __import__("re").findall(r'<a:gs pos="(\d+)"', xml)]
+        self.assertEqual(pos, sorted(pos))
+        self.assertEqual(len(pos), 5)
+
+    def test_empty_returns_blank(self):
+        eng = load_engine()
+        self.assertEqual(eng._gradient_fill([]), "")
+
+    def test_theme_token_accepts_n_colors(self):
+        eng = load_engine()
+        css = "--grad: linear-gradient(#111111, #222222 30%, #333333 60%, #444444);"
+        tokens = eng.load_theme(css)
+        self.assertGreaterEqual(len(tokens["grad"]), 3)
+
+    def test_gradient_colors_caps_at_max(self):
+        eng = load_engine()
+        value = "linear-gradient(" + ",".join(f"#{c}" for c in ["111111", "222222", "333333", "444444", "555555", "666666"]) + ")"
+        self.assertEqual(len(eng._gradient_colors(value)), 6)
+        self.assertEqual(len(eng._gradient_colors(value, max_colors=3)), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@ Tools:
     CAP-PS-003  skill_to_poster           plan a skill->poster conversion
     CAP-PS-004  poster_overflow_check     run overflow QA
     CAP-PS-005  poster_to_slide           plan poster->pptx single slide
+    CAP-PS-006  poster_gradient_background render an Aura gradient as a blend-mode SVG background layer
 
 Invocation:
     python3 mcp_media.py list-tools
@@ -117,6 +118,17 @@ TOOLS = {
         "description": "Plan poster->pptx single slide conversion.",
         "params": {"type": "object", "properties": {}, "required": []},
     },
+    "cyberppt_poster_gradient_background": {
+        "capability": "CAP-PS-006",
+        "description": "Render an Aura gradient as a faithful blend-mode + blur background SVG (poster/cover backdrop; bitmap-grade look, not editable text).",
+        "params": {"type": "object", "properties": {
+            "gradient_id": {"type": "string", "description": "Aura gradient id"},
+            "index": {"type": "string", "description": "optional gradient DB path"},
+            "width": {"type": "integer", "default": 1920},
+            "height": {"type": "integer", "default": 1080},
+            "output": {"type": "string", "description": "optional SVG output path"},
+        }, "required": ["gradient_id"]},
+    },
 }
 
 
@@ -128,6 +140,19 @@ def _path_arg(value: str) -> str:
     if not value:
         raise ValueError("empty path argument")
     return str(Path(value))
+
+
+_AURA_DB = Path(__file__).resolve().parent.parent / "assets" / "gradients" / "gradients.json"
+
+
+def _load_gradient_index(path: str) -> dict:
+    p = Path(path) if path else _AURA_DB
+    if not Path(p).is_file():
+        raise ValueError(f"gradient DB not found: {p}")
+    data = json.loads(Path(p).read_text(encoding="utf-8"))
+    if "gradients" not in data:
+        raise ValueError("gradient DB missing 'gradients' array")
+    return data
 
 
 def _tool_illustration_create(args: dict) -> dict:
@@ -398,6 +423,93 @@ def _tool_poster_to_slide(args: dict) -> dict:
     return _report(True, "CAP-PS-005", detail)
 
 
+# --- CAP-PS-006: Aura gradient -> blend-mode background SVG (poster cover backdrop) ---
+def _blur_px(blur: float) -> int:
+    return min(260, max(0, round(blur * 3.6)))
+
+
+def _blend_mode(mode: str) -> str:
+    if mode in {"multiply", "screen", "overlay", "color-dodge", "normal"}:
+        return mode
+    return "multiply" if mode in {"hard-light", "soft-light"} else "normal"
+
+
+def _generic_pos(count: int, index: int) -> float:
+    return index / max(count - 1, 1)
+
+
+def _layer_gradient_xml(layer: dict, layer_id: int) -> str:
+    stops = layer.get("stops", [])
+    if not stops:
+        return ""
+    count = len(stops)
+    inner = []
+    for i, stop in enumerate(stops):
+        rgba = stop.get("rgba") or (0, 0, 0, 1)
+        r, g, b = rgba[0], rgba[1], rgba[2]
+        alpha = rgba[3] if len(rgba) > 3 else stop.get("opacity", 1)
+        pos = stop.get("pos")
+        offset = pos if pos is not None else _generic_pos(count, i)
+        inner.append(
+            f'<stop offset="{offset}" stop-color="rgb({r},{g},{b})" stop-opacity="{"%.2f" % alpha}"/>'
+        )
+    return (
+        f'<linearGradient id="aura{layer_id}" x1="0" y1="0" x2="0" y2="1">'
+        + "".join(inner)
+        + "</linearGradient>"
+    )
+
+
+def _gradient_background_svg(gradient: dict, w: int, h: int) -> str:
+    defs, body = [], []
+    blur = _blur_px
+    for idx, layer in enumerate(gradient.get("layers", [])):
+        lg = _layer_gradient_xml(layer, idx)
+        if not lg:
+            continue
+        defs.append(lg)
+        defs.append(f'<filter id="bf{idx}" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="{blur(layer.get("blur", 0))}"/></filter>')
+        body.append(
+            f'<g style="mix-blend-mode:{_blend_mode(layer.get("blendMode", "normal"))}">'
+            f'<rect width="{w}" height="{h}" fill="url(#aura{idx})" filter="url(#bf{idx})"/>'
+            "</g>"
+        )
+    header = f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">'
+    base_fill = f'<rect width="{w}" height="{h}" fill="{gradient.get("base", "#000000")}"/>'
+    return header + "<defs>" + "".join(defs) + "</defs>" + base_fill + "".join(body) + "</svg>"
+
+
+def _tool_gradient_background(args: dict) -> dict:
+    gid = str(args.get("gradient_id", "")).strip()
+    if not gid:
+        raise ValueError("gradient_id is required")
+    w = int(args.get("width", 1920))
+    h = int(args.get("height", 1080))
+    if w <= 0 or h <= 0:
+        raise ValueError("width and height must be positive")
+    data = _load_gradient_index(str(args.get("index", "")))
+    gradient = next((g for g in data["gradients"] if g["id"] == gid), None)
+    if gradient is None:
+        raise ValueError(f"gradient not found: {gid}")
+
+    svg = _gradient_background_svg(gradient, w, h)
+    detail = {
+        "gradient_id": gid, "gradient_name": gradient.get("name"),
+        "width": w, "height": h, "layers": len(gradient.get("layers", [])),
+        "mode": "blend-mode background art", "editable_text": False,
+        "fidelity": "full (blend modes + gaussian blur)", "vector": True,
+    }
+    out = str(args.get("output", "") or "")
+    if out:
+        p = Path(out)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(svg, encoding="utf-8")
+        detail["svg_path"] = str(p)
+    else:
+        detail["svg"] = svg
+    return _report(True, "CAP-PS-006", detail)
+
+
 IMPL = {
     "cyberppt_create_illustration": _safe(_tool_illustration_create),
     "cyberppt_manage_illustration_style": _safe(_tool_illustration_style),
@@ -410,6 +522,7 @@ IMPL = {
     "cyberppt_skill_to_poster": _safe(_tool_skill_to_poster),
     "cyberppt_check_poster_overflow": _safe(_tool_poster_overflow),
     "cyberppt_poster_to_slide": _safe(_tool_poster_to_slide),
+    "cyberppt_poster_gradient_background": _safe(_tool_gradient_background),
 }
 
 

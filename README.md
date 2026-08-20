@@ -26,7 +26,8 @@ scripts/
   mcp_diagram.py           # 图表/思维导图 CAP-DG / CAP-MM
   mcp_motion.py            # 动画/视频 CAP-AN / CAP-VD
   mcp_mapping.py           # 地图 CAP-MP
-  mcp_assets.py            # 图标/表格 CAP-IC / CAP-TB
+  mcp_assets.py            # 图标/表格 CAP-IC / CAP-TB + 渐变库 CAP-GR
+  mcp_designrule.py        # 设计规则 CAP-DR（含 hero 文字渐变安全选色）
   render_geometry_gate.py  # CAP-QG-017 渲染几何门控（soffice→PNG 真实像素断言）
   image_decompose.py       # CAP-CG-012 图片分解→IR→spec（图像→可编辑 PPTX 前置）
 skills/                    # 每能力域的 SKILL.md（Skill 形态）
@@ -83,9 +84,9 @@ python scripts/mcp_interface.py --tool cyberppt_restyle_deck --args '{"src":"dec
 
 **正确性（可验证，非声称）**
 
-- **数字可信**：README 声称的「140 工具 / 140 REAL / 0 STUB / 0 GAP」与 `extract_capability_status.py` 权威输出逐字一致（当前环境未内置 `能力全集.md` 权威注册表，故全部工具落在越界桶，属既有环境产物而非虚标），任何漂移由该脚本自动核对。
-- **陌生人可复现**：`git clone` → `pip install -e .` → `ppt-studio`（健康检查 CLI，12 server 全绿）→ `python -m unittest discover -s scripts`（519 项，除 1 个环境耦合视频代理用例外全过），全流程独立于任何机器路径。
-- **真实引擎原则**：140 个工具全部产出真实 OOXML / 产物；不可本地实的外部依赖（图像模型、remotion、PresentAgent、TTS 等）诚实标记 STUB，从不伪造「成功」。
+- **数字可信**：README 声称的「149 工具 / 149 REAL / 0 STUB / 0 GAP」与 `extract_capability_status.py` 权威输出逐字一致（当前环境未内置 `能力全集.md` 权威注册表，故全部工具落在越界桶，属既有环境产物而非虚标），任何漂移由该脚本自动核对。
+- **陌生人可复现**：`git clone` → `pip install -e .` → `ppt-studio`（健康检查 CLI，13 server 全绿）→ `python -m unittest discover -s scripts`（565 项，除 1 个环境耦合视频代理用例外全过），全流程独立于任何机器路径。
+- **真实引擎原则**：149 个工具全部产出真实 OOXML / 产物；不可本地实的外部依赖（图像模型、remotion、PresentAgent、TTS 等）诚实标记 STUB，从不伪造「成功」。
 - **数据同源**：实现状态矩阵、能力全集、各 server 报告由同一脚本链路驱动，`重跑即同步`，杜绝手工维护漂移。
 
 **先进性（对照行业现状的差异点）**
@@ -107,7 +108,7 @@ python scripts/mcp_interface.py --tool cyberppt_restyle_deck --args '{"src":"dec
 
 **编排决策**：意图→技能路由 · 引擎选择 · 模板选择 · 冲突消解 · 约束门 · 决策日志
 
-**专精域（131 skills / 17 域）**：信息图（AntV DSL 流程）· 科学图（Scipilot QA + bioicon）· 插画（banana-claude + SVG.chat NL2SVG）· 海报（posterskill + S2P）· 图表/思维导图（diagram-design / d2 / mermaid / plantuml / graphviz）· 动画/视频（manim / remotion / edge-tts）· 地图（folium / plotly / choropleth / heatmap）· 图标（对接 CyberPPT 的 11,631 SVG / 5 库索引）· 表格（great-tables）
+**专精域（140 skills / 19 域）**：信息图（AntV DSL 流程）· 科学图（Scipilot QA + bioicon）· 插画（banana-claude + SVG.chat NL2SVG）· 海报（posterskill + S2P）· 图表/思维导图（diagram-design / d2 / mermaid / plantuml / graphviz）· 动画/视频（manim / remotion / edge-tts）· 地图（folium / plotly / choropleth / heatmap）· 图标/渐变（对接 CyberPPT 11,631 SVG / 5 库索引 + Aura 206 分层渐变库 CAP-GR）· 表格（great-tables）· 设计规则（hero 文字渐变安全选色 CAP-DR-005）
 
 ## 核心开源项目与技能清单
 

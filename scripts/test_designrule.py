@@ -81,20 +81,21 @@ BAD_SPEC = {
 
 
 class TestRegistry(unittest.TestCase):
-    def test_four_capabilities_registered(self):
+    def test_five_capabilities_registered(self):
         mod = load_server()
-        self.assertEqual(len(mod.TOOLS), 4)
+        self.assertEqual(len(mod.TOOLS), 5)
         caps = {m["capability"] for m in mod.TOOLS.values()}
-        self.assertEqual(caps, {"CAP-DR-001", "CAP-DR-002", "CAP-DR-003", "CAP-DR-004"})
+        self.assertEqual(caps, {"CAP-DR-001", "CAP-DR-002", "CAP-DR-003", "CAP-DR-004", "CAP-DR-005"})
 
-    def test_list_tools_has_four(self):
+    def test_list_tools_has_five(self):
         tools = list_tools_cli()
-        self.assertEqual(len(tools), 4)
+        self.assertEqual(len(tools), 5)
         expected = {
             "cyberppt_design_rule_pick_layout",
             "cyberppt_design_rule_check_visual",
             "cyberppt_design_rule_check_content",
             "cyberppt_design_rule_dump_rulebank",
+            "cyberppt_design_rule_hero_text_gradient",
         }
         self.assertEqual(set(tools), expected)
 
@@ -197,6 +198,59 @@ class TestDumpRulebank(unittest.TestCase):
         self.assertIn("Inter", bank["typography"]["forbidden_fonts"])
         self.assertEqual(bank["hero"]["max_width_px"], 680)
         self.assertIn("181818", {c.lower() for c in bank["dark_background_whitelist"]})
+
+
+class TestHeroTextGradient(unittest.TestCase):
+    def _db(self):
+        mod = load_server()
+        if not mod._AURA_DB.is_file():
+            self.skipTest("gradient DB not present")
+        return mod
+
+    def test_dark_returns_two_compliant_endpoints(self):
+        mod = self._db()
+        res = call_cli("cyberppt_design_rule_hero_text_gradient", {"gradient_id": "aurora-borealis", "background_mode": "dark"})
+        self.assertTrue(res["passed"])
+        det = res["detail"]
+        self.assertEqual(len(det["endpoints"]), 2)
+        self.assertTrue(det["compliant"])
+        self.assertTrue(all(c.startswith("#") for c in det["endpoints"]))
+
+    def test_light_keeps_readable_dark_endpoints(self):
+        mod = self._db()
+        res = call_cli("cyberppt_design_rule_hero_text_gradient", {"gradient_id": "ember-glow", "background_mode": "light"})
+        self.assertTrue(res["passed"])
+        ratios = res["detail"]["contrast_ratios"]
+        self.assertTrue(all(r >= res["detail"]["min_contrast"] for r in ratios))
+
+    def test_dark_gradient_falls_back_to_neutral(self):
+        mod = self._db()
+        res = call_cli("cyberppt_design_rule_hero_text_gradient", {"gradient_id": "midnight-sapphire", "background_mode": "dark"})
+        self.assertTrue(res["passed"])
+        self.assertIn("#e8e8e8", res["detail"]["endpoints"])
+
+    def test_unknown_gradient_fails(self):
+        mod = self._db()
+        res = call_cli("cyberppt_design_rule_hero_text_gradient", {"gradient_id": "nope"})
+        self.assertFalse(res["passed"])
+
+    def test_bad_mode_fails(self):
+        mod = self._db()
+        res = call_cli("cyberppt_design_rule_hero_text_gradient", {"gradient_id": "ember-glow", "background_mode": "blue"})
+        self.assertFalse(res["passed"])
+
+    def test_relative_luminance_known(self):
+        mod = self._db()
+        white = mod._relative_luminance("#ffffff")
+        black = mod._relative_luminance("#000000")
+        self.assertGreater(white, black)
+        self.assertAlmostEqual(mod._contrast_ratio("#ffffff", "#000000"), 21.0, places=1)
+
+    def test_inproc_matches_cli(self):
+        mod = self._db()
+        res = call_cli("cyberppt_design_rule_hero_text_gradient", {"gradient_id": "arctic-frost", "background_mode": "dark"})
+        inproc = mod.IMPL["cyberppt_design_rule_hero_text_gradient"]({"gradient_id": "arctic-frost", "background_mode": "dark"})
+        self.assertEqual(res["detail"]["endpoints"], inproc["detail"]["endpoints"])
 
 
 if __name__ == "__main__":

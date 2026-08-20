@@ -13,6 +13,7 @@ Exposes the design-rule capabilities as MCP-compatible tools:
     CAP-DR-002  cyberppt_design_rule_check_visual   对生成 spec 的视觉断言 (B1–B7)
     CAP-DR-003  cyberppt_design_rule_check_content  内容保真闸 (B8 + A5 文案规则)
     CAP-DR-004  cyberppt_design_rule_dump_rulebank  机器可读规则库 (供其它工具消费)
+    CAP-DR-005  cyberppt_design_rule_hero_text_gradient 从 Aura 渐变库选 hero 文字渐变端点（仅文字，B4 平底约束）
 
 Contract follows mcp_common: TOOLS dict + _tool_* fns + list-tools / call /
 serve.  Every rule value below is a faithful, resolvable encoding of the
@@ -114,6 +115,62 @@ def _issue(code: str, message: str, *, node: str = "") -> dict:
 
 _report = common.make_report(SCHEMA)
 _safe = common.make_safe(SCHEMA)
+
+# --- Aura gradient palette helpers (hero text gradient endpoints) ---
+_AURA_DB = Path(__file__).resolve().parent.parent / "assets" / "gradients" / "gradients.json"
+
+
+def _load_gradient_db(path: str) -> dict:
+    p = Path(path) if path else _AURA_DB
+    if not Path(p).is_file():
+        raise ValueError(f"gradient DB not found: {p}")
+    data = json.loads(Path(p).read_text(encoding="utf-8"))
+    if "gradients" not in data:
+        raise ValueError("gradient DB missing 'gradients' array")
+    return data
+
+
+def _layer_colors(gradient: dict) -> list[str]:
+    colors: list[str] = []
+    base = _norm_hex(gradient.get("base", ""))
+    for layer in gradient.get("layers", []):
+        for stop in layer.get("stops", []):
+            if stop.get("opacity", 1) < 0.55:
+                continue
+            hexc = _norm_hex(stop.get("hex", ""))
+            if hexc in {"ffffff", base}:
+                continue
+            key = "#" + hexc
+            if key in colors:
+                continue
+            colors.append(key)
+    return colors
+
+
+def _relative_luminance(hex_color: str) -> float:
+    h = _norm_hex(hex_color)
+    if len(h) != 6:
+        return 0.0
+    vals = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    lin = [v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4 for v in vals]
+    return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+
+
+def _contrast_ratio(c1: str, c2: str) -> float:
+    l1, l2 = _relative_luminance(c1), _relative_luminance(c2)
+    if l1 < l2:
+        l1, l2 = l2, l1
+    return (l1 + 0.05) / (l2 + 0.05)
+
+
+def _gradient_endpoints(gradient: dict, mode: str, min_ratio: float) -> list[str]:
+    """Pick 2 contrast-safe endpoint colors, preserving true hues when readable."""
+    colors = _layer_colors(gradient)
+    reference = "#000000" if mode == "dark" else "#ffffff"
+    fallback = "#e8e8e8" if mode == "dark" else "#2e2e2e"
+    direction = sorted(colors, key=_relative_luminance, reverse=(mode == "dark"))
+    endpoints = [c for c in direction if _contrast_ratio(c, reference) >= min_ratio]
+    return (endpoints + [fallback, fallback])[:2]
 
 
 # ---------------------------------------------------------------------------
@@ -372,6 +429,36 @@ def _tool_dump_rulebank(args: dict) -> dict:
     return _report(True, "CAP-DR-004", bank)
 
 
+def _tool_hero_text_gradient(args: dict) -> dict:
+    gid = str(args.get("gradient_id", "")).strip()
+    mode = str(args.get("background_mode", "dark")).strip().lower()
+    min_ratio = float(args.get("min_contrast", 3.0))
+    if not gid:
+        raise ValueError("gradient_id is required")
+    if mode not in {"dark", "light"}:
+        raise ValueError("background_mode must be dark or light")
+    db = _load_gradient_db(str(args.get("index", "")))
+    gradient = next((g for g in db["gradients"] if g["id"] == gid), None)
+    if gradient is None:
+        raise ValueError(f"gradient not found: {gid}")
+
+    reference = "#000000" if mode == "dark" else "#ffffff"
+    endpoints = _gradient_endpoints(gradient, mode, min_ratio)
+    ratios = [round(_contrast_ratio(c, reference), 2) for c in endpoints]
+    decomposition = {
+        "gradient_id": gid,
+        "gradient_name": gradient.get("name"),
+        "background_mode": mode,
+        "reference": reference,
+        "endpoints": endpoints,
+        "contrast_ratios": ratios,
+        "min_contrast": min_ratio,
+        "compliant": all(r >= min_ratio for r in ratios),
+        "note": "hero text gradient only; slide backgrounds remain flat (B4)",
+    }
+    return _report(True, "CAP-DR-005", decomposition)
+
+
 # ---------------------------------------------------------------------------
 # registry
 # ---------------------------------------------------------------------------
@@ -417,6 +504,16 @@ TOOLS: dict[str, dict] = {
         "description": "Emit the machine-readable rule bank (fonts, spacing, radius, palette, icons, formulas) for downstream consumers.",
         "params": {"type": "object", "properties": {}},
     },
+    "cyberppt_design_rule_hero_text_gradient": {
+        "capability": "CAP-DR-005",
+        "description": "Pick contrast-safe hero text gradient endpoints from the Aura gradient library (text only; backgrounds stay flat, B4).",
+        "params": {"type": "object", "properties": {
+            "gradient_id": {"type": "string", "description": "Aura gradient id"},
+            "background_mode": {"type": "string", "enum": ["dark", "light"], "default": "dark"},
+            "min_contrast": {"type": "number", "default": 3.0, "description": "minimum WCAG contrast against reference background"},
+            "index": {"type": "string", "description": "optional gradient DB path"},
+        }, "required": ["gradient_id"]},
+    },
 }
 
 
@@ -425,6 +522,7 @@ IMPL = {
     "cyberppt_design_rule_check_visual": _safe(_tool_check_visual),
     "cyberppt_design_rule_check_content": _safe(_tool_check_content),
     "cyberppt_design_rule_dump_rulebank": _safe(_tool_dump_rulebank),
+    "cyberppt_design_rule_hero_text_gradient": _safe(_tool_hero_text_gradient),
 }
 
 

@@ -39,6 +39,9 @@ STYLE_PRESETS = {
 
 CONDITION_FUNCS = {"gt", "lt", "gte", "lte", "eq", "neq", "contains"}
 
+_SCRIPT_DIR = Path(__file__).resolve().parent
+GRADIENT_DB = _SCRIPT_DIR.parent / "assets" / "gradients" / "gradients.json"
+
 TOOLS = {
     "cyberppt_search_icon": {
         "capability": "CAP-IC-001",
@@ -108,6 +111,36 @@ TOOLS = {
             "cols": {"type": "integer"},
             "rows": {"type": "integer"},
         }, "required": ["cols", "rows"]},
+    },
+    # Gradient asset domain (CAP-GR) — Aura gradient palette library.
+    "cyberppt_search_gradient": {
+        "capability": "CAP-GR-001",
+        "description": "Search the Aura gradient palette library by mood/category/query.",
+        "params": {"type": "object", "properties": {
+            "index": {"type": "string"},
+            "query": {"type": "string"},
+            "mood": {"type": "string", "enum": ["warm", "cool", "vivid", "dark"]},
+            "category": {"type": "string"},
+            "dark": {"type": "boolean"},
+            "limit": {"type": "integer", "default": 12},
+        }, "required": []},
+    },
+    "cyberppt_gradient_detail": {
+        "capability": "CAP-GR-002",
+        "description": "Return a single gradient's full layer data by id.",
+        "params": {"type": "object", "properties": {
+            "index": {"type": "string"},
+            "id": {"type": "string"},
+        }, "required": ["id"]},
+    },
+    "cyberppt_gradient_palette": {
+        "capability": "CAP-GR-003",
+        "description": "Derive an edit-able flat color-stops palette from a gradient (for gradFill / text-gradient usage).",
+        "params": {"type": "object", "properties": {
+            "index": {"type": "string"},
+            "id": {"type": "string"},
+            "max_stops": {"type": "integer", "default": 5},
+        }, "required": ["id"]},
     },
 }
 
@@ -256,6 +289,102 @@ def _tool_embed_table(args: dict) -> dict:
     return _report(True, "CAP-TB-005", {"cols": cols, "rows": rows, "embedded": True, "note": "native <a:tbl> OOXML, editable"})
 
 
+# --- gradient tools (Aura gradient palette library: assets/gradients/gradients.json) ---
+def _load_gradients(index: str) -> dict:
+    path = Path(index) if index else GRADIENT_DB
+    if not Path(path).is_file():
+        raise ValueError(f"gradient index not found: {path}")
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if "gradients" not in data or not isinstance(data["gradients"], list):
+        raise ValueError("gradient index missing 'gradients' array")
+    return data
+
+
+def _flatten_palette(gradient: dict, max_stops: int) -> list[str]:
+    seen: list[str] = []
+    for layer in gradient.get("layers", []):
+        color = None
+        for stop in layer.get("stops", []):
+            if stop.get("opacity", 1) < 0.55:
+                continue
+            hexc = stop.get("hex", "").lower()
+            if hexc in {"#ffffff", gradient.get("base", "").lower()}:
+                continue
+            color = hexc
+            break
+        if color is None:
+            for stop in layer.get("stops", []):
+                if stop.get("opacity", 1) >= 0.05:
+                    color = stop.get("hex", "").lower()
+                    break
+        if color and color not in seen:
+            seen.append(color)
+        if len(seen) >= max_stops:
+            break
+    return seen[:max_stops]
+
+
+def _tool_search_gradient(args: dict) -> dict:
+    query = str(args.get("query", "")).strip()
+    mood = str(args.get("mood", "")).strip()
+    category = str(args.get("category", "")).strip()
+    dark = args.get("dark")
+    limit = int(args.get("limit", 12))
+    if limit <= 0:
+        raise ValueError("limit must be positive")
+    data = _load_gradients(str(args.get("index", "")))
+    hits = []
+    for g in data["gradients"]:
+        if mood and g.get("mood") != mood:
+            continue
+        if category and g.get("category") != category:
+            continue
+        if dark is not None and bool(g.get("dark")) != bool(dark):
+            continue
+        if query:
+            hay = f"{g.get('id', '')} {g.get('name', '')} {g.get('desc', '')}".lower()
+            if query.lower() not in hay:
+                continue
+        hits.append({
+            "id": g["id"], "name": g["name"], "category": g["category"],
+            "mood": g["mood"], "dark": g["dark"], "desc": g["desc"],
+        })
+    return _report(True, "CAP-GR-001", {
+        "query": query or None, "mood": mood or None, "category": category or None,
+        "total": len(hits), "hits": hits[:limit],
+    })
+
+
+def _tool_gradient_detail(args: dict) -> dict:
+    gid = str(args.get("id", "")).strip()
+    if not gid:
+        raise ValueError("id is required")
+    data = _load_gradients(str(args.get("index", "")))
+    for g in data["gradients"]:
+        if g["id"] == gid:
+            return _report(True, "CAP-GR-002", {"gradient": g})
+    raise ValueError(f"gradient not found: {gid}")
+
+
+def _tool_gradient_palette(args: dict) -> dict:
+    gid = str(args.get("id", "")).strip()
+    max_stops = int(args.get("max_stops", 5))
+    if not gid:
+        raise ValueError("id is required")
+    if not 1 <= max_stops <= 10:
+        raise ValueError("max_stops must be between 1 and 10")
+    data = _load_gradients(str(args.get("index", "")))
+    for g in data["gradients"]:
+        if g["id"] == gid:
+            palette = _flatten_palette(g, max_stops)
+            return _report(True, "CAP-GR-003", {
+                "id": gid, "palette": palette, "base": g.get("base"),
+                "dark": g.get("dark"), "text": g.get("text"),
+                "gradient": {"id": g["id"], "name": g["name"], "mood": g.get("mood"), "category": g.get("category")},
+            })
+    raise ValueError(f"gradient not found: {gid}")
+
+
 IMPL = {
     "cyberppt_search_icon": _safe(_tool_search_icon),
     "cyberppt_sync_icon": _safe(_tool_sync_icon),
@@ -265,6 +394,9 @@ IMPL = {
     "cyberppt_conditional_format_table": _safe(_tool_conditional_format_table),
     "cyberppt_bind_table_data": _safe(_tool_bind_table_data),
     "cyberppt_embed_table": _safe(_tool_embed_table),
+    "cyberppt_search_gradient": _safe(_tool_search_gradient),
+    "cyberppt_gradient_detail": _safe(_tool_gradient_detail),
+    "cyberppt_gradient_palette": _safe(_tool_gradient_palette),
 }
 
 
