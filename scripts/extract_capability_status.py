@@ -2,7 +2,7 @@
 """extract_capability_status.py —— ppt-studio 实现覆盖矩阵提取器（自解释数据源）。
 
 用途:
-  从 11 个 mcp_*.py server 提取全部工具 + 各自实现的 capability, 与能力全集.md
+  从 12 个 mcp_*.py server 提取全部工具 + 各自实现的 capability, 与能力全集.md
   的权威能力表比对, 生成一个"实现覆盖矩阵"。这是能力全集.md 中"实现覆盖矩阵"
   章节的数据底座 —— 文档与此脚本输出保持数据同源, 不会漂移。
 
@@ -55,6 +55,7 @@ SERVERS = [
     "mcp_motion",
     "mcp_mapping",
     "mcp_htmlppt",
+    "mcp_designrule",
 ]
 
 # 已知真正产出产物的 server (调用底层编译器/脚本), 其余为契约存根
@@ -66,6 +67,7 @@ REAL_SERVERS = {
     "mcp_interface": "manifest 生成/校验 (复用模块A/B)",
     "mcp_orchestrate": "编排决策引擎(意图→技能/引擎/模板路由, 冲突消解, 约束门, 决策日志)",
     "mcp_htmlppt": "html_ppt_engine.py(theme token 解析 + HTML 语义块→原生 OOXML) + svg_pptx_editable.py(每页可编辑原生形状,零 p:pic), 复刻 html-ppt(MIT) 36 主题 × 15 模板设计系统",
+    "mcp_designrule": "ai-design-skills/landing-page-design 规则编码 → 确定性布局决策 + 视觉/内容断言(纯 stdlib,无外部依赖)",
 }
 
 # per-tool REAL 覆盖: 单个 server 内部分工具接入真实渲染引擎 (server 级默认 STUB 时用)

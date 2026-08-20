@@ -1,7 +1,7 @@
 # SKILLS LAYER
 
 ## OVERVIEW
-134 AI-agent-interpretable Skill specs across 18 domains. Each skill = one directory containing exactly one SKILL.md. No code — only declarative specifications that call into scripts/mcp_*.py tools.
+135 AI-agent-interpretable Skill specs across 19 domains. Each skill = one directory containing exactly one SKILL.md. No code — only declarative specifications that call into scripts/mcp_*.py tools.
 
 ## STRUCTURE
 ```
@@ -24,6 +24,7 @@ skills/                         # spec layer; no .py files
 ├── map/              (4, CAP-MP) — map generation
 ├── icon/             (3, CAP-IC) — icon / assets
 └── htmlppt/          (1, CAP-HT) — html-ppt design-system render
+    └── design/       (1, CAP-DR) — design-rule apply (ai-design-skills complement)
 ```
 
 ## SKILL.md TEMPLATE
@@ -46,7 +47,7 @@ Every SKILL.md is one file with 8 sections:
 
 ## CONVENTIONS
 - All SKILL.md are in Chinese.
-- Capability codes map to domain prefixes: QG=quality_gate, CG=generation, CT=content, TM=template, IF=interface, OR=orchestrate, IG=infovisual, SC=infovisual, IL=media, PS=media, DG=diagram, MM=diagram, AN=motion, VD=motion, MP=mapping, IC=assets, TB=assets, HT=htmlppt.
+- Capability codes map to domain prefixes: QG=quality_gate, CG=generation, CT=content, TM=template, IF=interface, OR=orchestrate, IG=infovisual, SC=infovisual, IL=media, PS=media, DG=diagram, MM=diagram, AN=motion, VD=motion, MP=mapping, IC=assets, TB=assets, HT=htmlppt, DR=design.
 - Dual-form: every MCP tool's JSON output must be bit-identical to the Skill CLI equivalent.
 
 ## NOTES

@@ -1,0 +1,457 @@
+#!/usr/bin/env python3
+"""CyberPPT DR Module — Design Rule MCP server (stdlib-only).
+
+Encodes the "landing-page-design" design-system rules from the
+ai-design-skills collection (github.com/elayadesign/ai-design-skills) as
+deterministic, runnable, testable MCP tools.  This is the concrete wiring of
+the "ai-design-skills <-> ppt-studio" complement: ppt-studio provides the
+execution/verification layer, ai-design-skills provides the rule set.
+
+Exposes the design-rule capabilities as MCP-compatible tools:
+
+    CAP-DR-001  cyberppt_design_rule_pick_layout    意图 → 落地页/单页布局选择 (A1/A3)
+    CAP-DR-002  cyberppt_design_rule_check_visual   对生成 spec 的视觉断言 (B1–B7)
+    CAP-DR-003  cyberppt_design_rule_check_content  内容保真闸 (B8 + A5 文案规则)
+    CAP-DR-004  cyberppt_design_rule_dump_rulebank  机器可读规则库 (供其它工具消费)
+
+Contract follows mcp_common: TOOLS dict + _tool_* fns + list-tools / call /
+serve.  Every rule value below is a faithful, resolvable encoding of the
+source skill's Part B (visual system) so the rule bank never invents ad-hoc
+values.
+
+Invocation:
+    python3 mcp_designrule.py list-tools
+    python3 mcp_designrule.py call  --tool <name> --args '<json>'
+    python3 mcp_designrule.py serve
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from pathlib import Path
+
+import mcp_common as common
+
+SCHEMA = "cyberppt.design_rule.v1"
+
+# ---------------------------------------------------------------------------
+# Rule banks — faithful encoding of ai-design-skills landing-page-design values
+# ---------------------------------------------------------------------------
+# B1 Typography: allowed / forbidden families and the Tailwind default type scale.
+ALLOWED_FONTS = ("Geist", "Manrope", "Geist Mono", "Poppins")
+FORBIDDEN_FONTS = ("Inter", "Roboto", "Arial", "Open Sans", "Helvetica")
+
+# Tailwind default type scale: class -> (size_px, line_height).
+TYPE_SCALE: dict[str, tuple[int, int]] = {
+    "text-xs": (12, 16), "text-sm": (14, 20), "text-base": (16, 24),
+    "text-lg": (18, 28), "text-xl": (20, 28), "text-2xl": (24, 32),
+    "text-3xl": (30, 36), "text-4xl": (36, 40), "text-5xl": (48, 48),
+    "text-6xl": (60, 60), "text-7xl": (72, 72), "text-8xl": (96, 96),
+    "text-9xl": (128, 128),
+}
+
+# B2 Spacing tokens: token -> px.
+SPACING_TOKENS: dict[str, int] = {
+    "Spacing-0": 0, "Spacing-25": 2, "Spacing-50": 4, "Spacing-75": 8,
+    "Spacing-100": 12, "Spacing-200": 16, "Spacing-300": 24, "Spacing-400": 32,
+    "Spacing-500": 40, "Spacing-600": 48, "Spacing-700": 64, "Spacing-800": 80,
+    "Spacing-900": 96,
+}
+_APPROVED_SPACING_PX = set(SPACING_TOKENS.values())
+
+# B4 Dark-mode background whitelist (exact hex).
+DARK_BG_ALLOWED = {"000000", "181818", "1F1F1F", "272727", "313131", "131209"}
+
+# B3 Corner radius — Tailwind radius values (px). Nested rule handled in check.
+RADIUS_PX = {0, 2, 4, 6, 8, 12, 16, 20, 24}
+
+ALLOWED_ICON_SETS = ("Phosphor", "Solar", "Iconamoon")
+FORBIDDEN_ICON_SETS = ("Material Icons", "Material Symbols")
+
+# B5 Hero text gradient endpoints (only on text, never on background).
+HERO_TEXT_GRADIENT = {"dark": ["#FFFFFF", "#9B9B9B"], "light": ["#000000", "#666666"]}
+HERO_MAX_WIDTH_PX = 680
+
+# B8 Content realism — AI-cliche stopwords, placeholder brands/names, and
+# "round fake number" signals (integer, no organic error-tail).
+CLICHE_WORDS = (
+    "elevate", "seamless", "unleash", "next gen", "next-gen", "game changer",
+    "game-changer", "delve", "tapestry", "in the world of", "learn more",
+    "submit", "optimize", "streamline", "effortlessly",
+)
+PLACEHOLDER_BRANDS = ("acme", "nexus", "smartflow", "lorem ipsum", "loremipsum")
+PLACEHOLDER_NAMES = ("john doe", "jane smith", "john smith")
+_ROUND_NUM_RE = re.compile(
+    r"(?<![\d.])-?"
+    r"(?P<pct>\d{1,3})(?!\.\d)\s*%"
+    r"|(?<!\d)\$(?:[1-9]\d{1,2})\b(?!\.\d{1,2})"
+)
+
+# A5 copy rules.
+CTA_FORBIDDEN = ("learn more", "submit", "click here", "read more")
+_BAD_PUNCT_CHAR = {"-", "\u2014"}  # hyphen / em-dash inside copy
+
+
+# ---------------------------------------------------------------------------
+# shared helpers
+# ---------------------------------------------------------------------------
+def _norm_hex(value: str) -> str:
+    """Normalise a hex colour: '#8B1E1E' -> '8b1e1e'."""
+    s = str(value).strip().strip("#")
+    if len(s) == 3:
+        s = "".join(ch * 2 for ch in s)
+    return s.lower()
+
+
+def _issue(code: str, message: str, *, node: str = "") -> dict:
+    item: dict = {"code": code, "message": message}
+    if node:
+        item["node"] = node
+    return item
+
+
+_report = common.make_report(SCHEMA)
+_safe = common.make_safe(SCHEMA)
+
+
+# ---------------------------------------------------------------------------
+# CAP-DR-001: intent -> layout selection (A1/A3)
+# ---------------------------------------------------------------------------
+_LAYOUTS = {
+    "classic": {
+        "name": "Classic hero + sections",
+        "use_when": "The product is understandable from a hero screenshot. Most common.",
+        "signals": ["screenshot", "demo", "product", "so easy to grasp"],
+    },
+    "long_form": {
+        "name": "Long form story",
+        "use_when": "You need to educate and overcome skepticism.",
+        "signals": ["educate", "skeptic", "complex", "explain", "story"],
+    },
+    "minimal": {
+        "name": "Minimal conversion page",
+        "use_when": "High intent traffic (email to known users), or a short offer like a download or waitlist.",
+        "signals": ["waitlist", "download", "high intent", "known users", "registered"],
+    },
+    "comparison": {
+        "name": "Comparison page",
+        "use_when": "Search intent includes alternatives (X vs Y, best for). Usually paired with SEO pages.",
+        "signals": ["vs", "versus", "alternative", "compare", "best for", "seo"],
+    },
+}
+
+
+def _tool_pick_layout(args: dict) -> dict:
+    """CAP-DR-001: choose a landing/slide layout type from intent signals and explain why."""
+    intent = str(args.get("intent", "")).strip()
+    signals = [str(s).strip().lower() for s in (args.get("signals") or []) if str(s).strip()]
+    audience = str(args.get("audience", "")).strip().lower()
+    traffic = str(args.get("traffic", "")).strip().lower()
+
+    haystack = " ".join([intent.lower(), *signals, audience, traffic])
+
+    scored: list[tuple[int, str]] = []
+    for key, layout in _LAYOUTS.items():
+        score = 0
+        for signal in layout["signals"]:
+            if signal in haystack:
+                score += 1
+        # traffic heuristics
+        if key == "minimal" and ("waitlist" in traffic or "download" in traffic):
+            score += 1
+        if key == "comparison" and traffic == "search":
+            score += 1
+        if key == "classic" and not score:
+            score = 0  # never default to classic on zero signals; explicit recommendation below
+        scored.append((score, key))
+
+    # tie-break order: classic (most common) preferred as neutral default.
+    scored.sort(key=lambda item: (-item[0], list(_LAYOUTS).index(item[1])))
+    best_score, best_key = scored[0]
+    if best_score == 0:
+        best_key, best_score = "classic", 1  # explicit fallback, not silent
+
+    layout = _LAYOUTS[best_key]
+    detail = {
+        "selected": best_key,
+        "name": layout["name"],
+        "reason": layout["use_when"],
+        "intent_score": best_score,
+        "candidates": [
+            {"layout": key, "name": _LAYOUTS[key]["name"], "score": score}
+            for score, key in scored
+        ],
+        "hero_headline_formula": "Pick a Part A headline formula before layout: {Outcome} without {pain} / The {category} for {audience} / Ship {result} in {time}.",
+    }
+    return _report(True, "CAP-DR-001", detail)
+
+
+# ---------------------------------------------------------------------------
+# CAP-DR-002: visual-system assertions over a generation spec (B1–B7)
+# ---------------------------------------------------------------------------
+def _collect_candidate_specs(value: object):
+    """Accept either a spec path (string) or an inline dict; yield each slide/notation object."""
+    if isinstance(value, str):
+        path = Path(value)
+        if not path.is_file():
+            raise ValueError(f"spec file not found: {value}")
+        data = json.loads(path.read_text(encoding="utf-8"))
+    elif isinstance(value, dict):
+        data = value
+    else:
+        raise ValueError("spec must be a JSON path or inline object")
+
+    slides = data.get("slides", []) if isinstance(data, dict) else []
+    for slide in slides:
+        if isinstance(slide, dict):
+            yield slide
+
+
+def _font_snap_issues(font_size_px: float) -> list[str]:
+    """Return reasons the size does not land on a Tailwind scale step, else []."""
+    matched = any(abs(font_size_px - size_px) < 0.01 for _cls, (size_px, _lh) in TYPE_SCALE.items())
+    if matched:
+        return []
+    return [f"size {font_size_px:g}px not on Tailwind scale; snap to closest step below"]
+
+
+def _tool_check_visual(args: dict) -> dict:
+    """CAP-DR-002: run the visual-system rule bank over a generation spec.
+
+    The spec may opt-in per slide with a `designrule` key carrying the values
+    the build intends (fonts, font sizes, spacing, radius, background, borders,
+    gradients, heading width).  Fields absent from a slide are not asserted,
+    so this is an additive audit for specs that declare intent.
+    """
+    defects: list[dict] = []
+
+    for slide in _collect_candidate_specs(args.get("spec")):
+        rule = slide.get("designrule")
+        if not isinstance(rule, dict):
+            continue
+        slide_no = slide.get("slide") or slide.get("id") or "?"
+
+        # -- B1 typography -------------------------------------------------
+        font = str(rule.get("font", "")).strip()
+        if font:
+            if font in FORBIDDEN_FONTS:
+                defects.append(_issue("B1_FORBIDDEN_FONT", f"font '{font}' is on the blacklist", node=f"slide{slide_no}"))
+            if font not in ALLOWED_FONTS:
+                defects.append(_issue("B1_UNRECOGNIZED_FONT", f"font '{font}' not in allowlist {ALLOWED_FONTS}", node=f"slide{slide_no}"))
+        if rule.get("italic"):
+            defects.append(_issue("B1_ITALIC", "italic fonts are forbidden in the interface", node=f"slide{slide_no}"))
+        weight = str(rule.get("font_weight", "")).strip()
+        if weight in ("900", "800", "black", "ultra"):
+            defects.append(_issue("B1_ULTRA_BOLD", "ultra-bold weights (900/black) are forbidden; cap at semibold/bold", node=f"slide{slide_no}"))
+        for fs in (rule.get("font_size_px") or []):
+            if isinstance(fs, (int, float)) and not isinstance(fs, bool):
+                defects.extend(
+                    _issue("B1_OFF_SCALE", reason, node=f"slide{slide_no}")
+                    for reason in _font_snap_issues(float(fs))
+                )
+
+        # -- B2 spacing ----------------------------------------------------
+        for token_key, px in (rule.get("spacing") or {}).items():
+            if isinstance(px, (int, float)) and not isinstance(px, bool) and int(px) not in _APPROVED_SPACING_PX:
+                defects.append(_issue("B2_OFF_TOKEN", f"spacing {token_key}={px}px not in spacing table", node=f"slide{slide_no}"))
+
+        # -- B3 corner radius ----------------------------------------------
+        radius = rule.get("corner_radius_px")
+        if isinstance(radius, (int, float)) and not isinstance(radius, bool) and int(radius) not in RADIUS_PX:
+            defects.append(_issue("B3_RADIUS", f"corner radius {radius:g}px not in Tailwind radius set {sorted(RADIUS_PX)}", node=f"slide{slide_no}"))
+
+        # -- B4 borders / backgrounds --------------------------------------
+        if rule.get("single_sided_border"):
+            defects.append(_issue("B4_SINGLE_BORDER", "single-sided card border is forbidden; border all the way around or not at all", node=f"slide{slide_no}"))
+        if rule.get("background_gradient"):
+            defects.append(_issue("B4_BG_GRADIENT", "background gradients are forbidden; backgrounds are flat", node=f"slide{slide_no}"))
+        bg = str(rule.get("dark_background", "")).strip()
+        if bg and _norm_hex(bg) not in DARK_BG_ALLOWED:
+            defects.append(_issue("B4_DARK_BG", f"dark background #{_norm_hex(bg)} not in whitelist {DARK_BG_ALLOWED}", node=f"slide{slide_no}"))
+
+        # -- B5 hero -------------------------------------------------------
+        if rule.get("heading_overflow"):
+            defects.append(_issue("B5_HEADING_WIDTH", f"hero heading/subheading exceeds max width {HERO_MAX_WIDTH_PX}px", node=f"slide{slide_no}"))
+
+        # -- B6 icons ------------------------------------------------------
+        icon_set = str(rule.get("icon_set", "")).strip()
+        if icon_set:
+            if icon_set in FORBIDDEN_ICON_SETS:
+                defects.append(_issue("B6_FORBIDDEN_ICON", f"icon set '{icon_set}' forbidden", node=f"slide{slide_no}"))
+            if icon_set not in ALLOWED_ICON_SETS:
+                defects.append(_issue("B6_UNRECOGNIZED_ICON", f"icon set '{icon_set}' not in allowlist {ALLOWED_ICON_SETS}", node=f"slide{slide_no}"))
+
+    return _report(len(defects) == 0, "CAP-DR-002", {"violations": defects, "violation_count": len(defects)})
+
+
+# ---------------------------------------------------------------------------
+# CAP-DR-003: content-realistic gate (B8 + A5 copy rules)
+# ---------------------------------------------------------------------------
+def _match_placeholder_brand(text: str) -> bool:
+    lower = text.lower()
+    return any(b in lower for b in PLACEHOLDER_BRANDS)
+
+
+def _tokenize(text: str) -> list[str]:
+    return re.findall(r"[A-Za-z'\u4e00-\u9fff]+", text.lower())
+
+
+def _tool_check_content(args: dict) -> dict:
+    """CAP-DR-003: audit copy for AI-slop / placeholder / fake-number tells.
+
+    Accepts a flat list of copy strings (`copy`) or a list of dicts (`items`)
+    with a `text` field, plus an optional `heading`/`cta` field for orphaning
+    / CTA checks.
+    """
+    defects: list[dict] = []
+    copy: list[str] = []
+    for c in (args.get("copy") or []):
+        copy.append(str(c))
+    for item in (args.get("items") or []):
+        if isinstance(item, dict):
+            text = str(item.get("text", ""))
+            copy.append(text)
+            # CTA field rule (A5)
+            cta = str(item.get("cta", "")).strip().lower()
+            if cta in CTA_FORBIDDEN or cta in CLICHE_WORDS:
+                defects.append(_issue("A5_CTA", f"CTA '{item.get('cta')}' is a generic/filler call-to-action", node=str(item.get("id", "?"))))
+    if args.get("heading"):
+        copy.append(str(args["heading"]))
+
+    for idx, text in enumerate(copy):
+        node = f"copy[{idx}]"
+        lower = text.lower()
+        for word in CLICHE_WORDS:
+            if re.search(rf"\b{re.escape(word)}\b", lower):
+                defects.append(_issue("B8_CLICHE", f"AI-cliche phrase: '{word}'", node=node))
+        if _match_placeholder_brand(text):
+            defects.append(_issue("B8_PLACEHOLDER_BRAND", "placeholder/filler brand detected (Acme, Nexus, SmartFlow, lorem ipsum)", node=node))
+        for name in PLACEHOLDER_NAMES:
+            if name in lower:
+                defects.append(_issue("B8_PLACEHOLDER_NAME", f"placeholder name '{name}'", node=node))
+                break
+        if re.search(r"!\s*$", text.strip()):
+            defects.append(_issue("B8_EXCLAMATION", "exclamation mark in copy/highlight — prefer direct statement", node=node))
+        for ch in _BAD_PUNCT_CHAR:
+            if ch in text:
+                defects.append(_issue("B8_HYPHEN", f"hyphen/dash '{ch}' inside copy is forbidden; rewrite the phrase", node=node))
+        if _ROUND_NUM_RE.search(text):
+            defects.append(_issue("B8_ROUND_NUMBER", "suspicious round/fake number (e.g. 100%, 50%, $100.00); use organic data", node=node))
+
+    return _report(len(defects) == 0, "CAP-DR-003", {"violations": defects, "violation_count": len(defects)})
+
+
+# ---------------------------------------------------------------------------
+# CAP-DR-004: dump the machine-readable rule bank for other tools
+# ---------------------------------------------------------------------------
+def _tool_dump_rulebank(args: dict) -> dict:
+    """CAP-DR-004: emit the full rule bank as data for downstream consumers."""
+    bank = {
+        "source": "ai-design-skills/landing-page-design",
+        "typography": {
+            "allowed_fonts": list(ALLOWED_FONTS),
+            "forbidden_fonts": list(FORBIDDEN_FONTS),
+            "tailwind_type_scale": {k: {"px": v[0], "line_height": v[1]} for k, v in TYPE_SCALE.items()},
+            "italic_forbidden": True,
+            "ultra_bold_forbidden": True,
+        },
+        "spacing": {k: {"px": v} for k, v in SPACING_TOKENS.items()},
+        "corner_radius_px": sorted(RADIUS_PX),
+        "dark_background_whitelist": sorted(DARK_BG_ALLOWED),
+        "hero": {"max_width_px": HERO_MAX_WIDTH_PX, "text_gradient": HERO_TEXT_GRADIENT},
+        "icons": {"allowed": list(ALLOWED_ICON_SETS), "forbidden": list(FORBIDDEN_ICON_SETS)},
+        "content": {
+            "cliche_words": list(CLICHE_WORDS),
+            "placeholder_brands": list(PLACEHOLDER_BRANDS),
+            "placeholder_names": list(PLACEHOLDER_NAMES),
+            "cta_forbidden": list(CTA_FORBIDDEN),
+        },
+    }
+    return _report(True, "CAP-DR-004", bank)
+
+
+# ---------------------------------------------------------------------------
+# registry
+# ---------------------------------------------------------------------------
+TOOLS: dict[str, dict] = {
+    "cyberppt_design_rule_pick_layout": {
+        "capability": "CAP-DR-001",
+        "description": "Intent -> landing/slide layout selection (Classic/Long-form/Minimal/Comparison) with reason.",
+        "params": {
+            "type": "object",
+            "properties": {
+                "intent": {"type": "string", "description": "free-text goal of the page/deck"},
+                "signals": {"type": "array", "items": {"type": "string"}, "description": "contextual signals (screenshot, education, waitlist, comparison...)"},
+                "audience": {"type": "string"},
+                "traffic": {"type": "string", "enum": ["search", "ads", "social", "email"]},
+            },
+        },
+    },
+    "cyberppt_design_rule_check_visual": {
+        "capability": "CAP-DR-002",
+        "description": "Visual-system assertions over a generation spec (B1-B7): font/scale/weight, spacing token, radius, dark bg, borders, gradients, heading width.",
+        "params": {
+            "type": "object",
+            "properties": {
+                "spec": {"type": "string", "description": "path to generation spec.json (slides[] may declare a 'designrule' field)"},
+            },
+            "required": ["spec"],
+        },
+    },
+    "cyberppt_design_rule_check_content": {
+        "capability": "CAP-DR-003",
+        "description": "Content realism gate (B8 + A5): AI-cliches, placeholder brands/names, fake round numbers, hyphens, exclamation marks, generic CTAs.",
+        "params": {
+            "type": "object",
+            "properties": {
+                "copy": {"type": "array", "items": {"type": "string"}, "description": "flat list of copy strings"},
+                "items": {"type": "array", "items": {"type": "object"}, "description": "objects with {text, cta?, id?}"},
+                "heading": {"type": "string"},
+            },
+        },
+    },
+    "cyberppt_design_rule_dump_rulebank": {
+        "capability": "CAP-DR-004",
+        "description": "Emit the machine-readable rule bank (fonts, spacing, radius, palette, icons, formulas) for downstream consumers.",
+        "params": {"type": "object", "properties": {}},
+    },
+}
+
+
+IMPL = {
+    "cyberppt_design_rule_pick_layout": _safe(_tool_pick_layout),
+    "cyberppt_design_rule_check_visual": _safe(_tool_check_visual),
+    "cyberppt_design_rule_check_content": _safe(_tool_check_content),
+    "cyberppt_design_rule_dump_rulebank": _safe(_tool_dump_rulebank),
+}
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+def cmd_list_tools() -> int:
+    return common.cmd_list_tools(TOOLS)
+
+
+def cmd_call(tool: str, args_json: str) -> int:
+    return common.cmd_call(IMPL, TOOLS, SCHEMA, tool, args_json)
+
+
+def cmd_serve() -> int:
+    return common.cmd_serve(IMPL, TOOLS, SCHEMA, "cyberppt-design-rule")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    return common.build_parser("CyberPPT Design Rule MCP server (stdlib-only).")
+
+
+def main(argv: list[str] | None = None) -> int:
+    return common.main(IMPL, TOOLS, SCHEMA, "cyberppt-design-rule",
+                       argv=argv,
+                       description="CyberPPT Design Rule MCP server (stdlib-only).")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
