@@ -90,6 +90,39 @@ _ROUND_NUM_RE = re.compile(
     r"|(?<!\d)\$(?:[1-9]\d{1,2})\b(?!\.\d{1,2})"
 )
 
+# ---------------------------------------------------------------------------
+# antislop-pptx P-XX cross-reference — the machine-checkable subset of the
+# /anti-slop antislop-pptx.md fixed-canvas rules (P-01..P-17). This bank is the
+# authoritative mapping used by both the antislop spec gate (CAP-DR-006) and
+# the rulebank dump (CAP-DR-004). The full, mostly-subjective rule set lives in
+# the document; only the decidable checks live here.
+# ---------------------------------------------------------------------------
+ANTISLOP_RULES: dict[str, dict] = {
+    "P-01": {"tier": "hard", "title": "One message per slide (single focal point)", "machine_checkable": True},
+    "P-02": {"tier": "hard", "title": "No em dash / no AI-speak", "machine_checkable": True},
+    "P-05": {"tier": "hard", "title": "Fits the frame (no crowding / overflow)", "machine_checkable": False},
+    "P-07": {"tier": "hard", "title": "Data & numbers are real", "machine_checkable": False},
+    "P-08": {"tier": "hard", "title": "Color contrast meets WCAG AA", "machine_checkable": True},
+    "P-11": {"tier": "purpose", "title": "Gradients / shadows / glow need a purpose", "machine_checkable": False},
+    "P-12": {"tier": "purpose", "title": "Shapes / transparency / radius need a purpose", "machine_checkable": False},
+    "P-15": {"tier": "purpose", "title": "Motion and transitions match the MOTION dial", "machine_checkable": True},
+    "P-17": {"tier": "quality", "title": "One coherent identity / palette budget", "machine_checkable": True},
+}
+
+# Active-palette budget (P-17): at most 3 core colors + 1 accent; neutrals
+# (white / grey / black) do not count toward the core budget.
+CORE_COLOR_BUDGET = 3
+ACCENT_COLOR_BUDGET = 1
+_NEUTRAL_HEX = {"ffffff", "000000", "fafafa", "f3f4f6", "e5e7eb", "d1d5db", "9ca3af", "6b7280", "374151"}
+
+# WCAG AA minimums (P-08): 4.5:1 normal text, 3:1 large text (18px+ equivalent).
+CONTRAST_NORMAL_MIN = 4.5
+CONTRAST_LARGE_MIN = 3.0
+
+# Dials (P-15): three intended positions for the liveliness dials.
+DIAL_LEVELS = (1, 2, 3)
+
+
 # A5 copy rules.
 CTA_FORBIDDEN = ("learn more", "submit", "click here", "read more")
 _BAD_PUNCT_CHAR = {"-", "\u2014"}  # hyphen / em-dash inside copy
@@ -425,6 +458,13 @@ def _tool_dump_rulebank(args: dict) -> dict:
             "placeholder_names": list(PLACEHOLDER_NAMES),
             "cta_forbidden": list(CTA_FORBIDDEN),
         },
+        "antislop": {
+            "source": "anti-slop/antislop-pptx.md",
+            "rules": ANTISLOP_RULES,
+            "palette_budget": {"core": CORE_COLOR_BUDGET, "accent": ACCENT_COLOR_BUDGET},
+            "contrast_min": {"normal": CONTRAST_NORMAL_MIN, "large": CONTRAST_LARGE_MIN},
+            "dials": {"levels": list(DIAL_LEVELS)},
+        },
     }
     return _report(True, "CAP-DR-004", bank)
 
@@ -457,6 +497,143 @@ def _tool_hero_text_gradient(args: dict) -> dict:
         "note": "hero text gradient only; slide backgrounds remain flat (B4)",
     }
     return _report(True, "CAP-DR-005", decomposition)
+
+
+# ---------------------------------------------------------------------------
+# CAP-DR-006: antislop spec gate — machine-decidable checks only
+# ---------------------------------------------------------------------------
+def _collect_color_pairs(slide: dict) -> list[tuple[str, str, str]]:
+    """Yield (label, fg, bg) contrast pairs from a slide's designrule."""
+    rule = slide.get("designrule") if isinstance(slide, dict) else None
+    if not isinstance(rule, dict):
+        return []
+    pairs: list[tuple[str, str, str]] = []
+    fg = str(rule.get("foreground", "")).strip()
+    bg = str(rule.get("background", "")).strip()
+    if fg and bg:
+        pairs.append((f"slide{slide.get('id', slide.get('slide', '?'))}/fg-bg", fg, bg))
+    accent = str(rule.get("accent", "")).strip()
+    on_accent = str(rule.get("on_accent", "")).strip()
+    if accent and on_accent:
+        pairs.append((f"slide{slide.get('id', slide.get('slide', '?'))}/on-accent", on_accent, accent))
+    return pairs
+
+def _collect_slide_accents(slide: dict) -> list[str]:
+    """Collect the accent colors a slide declares, for the accent-budget tally."""
+    rule = slide.get("designrule") if isinstance(slide, dict) else None
+    if not isinstance(rule, dict):
+        return []
+    accents: list[str] = []
+    accent = str(rule.get("accent", "")).strip()
+    if accent:
+        accents.append(_norm_hex(accent))
+    palette = rule.get("palette")
+    if isinstance(palette, dict) and isinstance(palette.get("accent"), list):
+        accents.extend(_norm_hex(str(v)) for v in palette["accent"])
+    return accents
+
+
+def _collect_slide_colors(slide: dict) -> list[str]:
+    """Collect every hex a slide surface uses, for the palette-budget tally."""
+    rule = slide.get("designrule") if isinstance(slide, dict) else None
+    if not isinstance(rule, dict):
+        return []
+    hexes: list[str] = []
+    for key in ("background", "foreground", "accent", "on_accent"):
+        value = str(rule.get(key, "")).strip()
+        if value:
+            hexes.append(_norm_hex(value))
+    palette = rule.get("palette")
+    if isinstance(palette, dict):
+        for group in ("core", "accent", "neutral"):
+            hexes.extend(_norm_hex(str(v)) for v in (palette.get(group) or []))
+    return hexes
+
+
+def _tool_antislop_spec(args: dict) -> dict:
+    """CAP-DR-006: run the antislop-pptx P-XX gate over a generation spec.
+
+    Decides P-01 (focal declaration), P-08 (WCAG AA contrast on declared
+    foreground/background pairs), P-15 (declared dials are well-formed and
+    consistent), and P-17 (active-palette budget). Content-text slop scanning
+    is delegated to CAP-DR-003 (check_content); this tool owns layout, color,
+    contrast, and dials. Accepts a spec path or an inline dict.
+    """
+    defects: list[dict] = []
+
+    value = args.get("spec")
+    data: object
+    if isinstance(value, str):
+        path = Path(value)
+        if not path.is_file():
+            raise ValueError(f"spec file not found: {value}")
+        data = json.loads(path.read_text(encoding="utf-8"))
+    elif isinstance(value, dict):
+        data = value
+    else:
+        raise ValueError("spec must be a JSON path or inline object")
+
+    antislop = data.get("antislop") if isinstance(data, dict) else None
+    slides = data.get("slides", []) if isinstance(data, dict) else []
+
+    dials = antislop.get("dials") if isinstance(antislop, dict) else None
+    if not isinstance(dials, dict):
+        defects.append(_issue("P-15_DIALS_MISSING", "top-level antislop.dials must declare ENERGY/RHYTHM/MOTION", node="antislop"))
+    else:
+        for key in ("ENERGY", "RHYTHM", "MOTION"):
+            if key not in dials or dials[key] not in DIAL_LEVELS:
+                defects.append(_issue("P-15_DIAL_INVALID", f"{key} must be one of {DIAL_LEVELS}", node="antislop.dials." + key))
+
+    # P-01: focal completeness — every slide must declare a focal point.
+    for slide in slides:
+        if not isinstance(slide, dict):
+            continue
+        rule = slide.get("designrule")
+        slide_no = slide.get("id") or slide.get("slide") or "?"
+        if isinstance(rule, dict) and "focal" in rule:
+            continue
+        defects.append(_issue(
+            "P-01_FOCAL_MISSING",
+            "every slide must declare designrule.focal (the single focal point)",
+            node=f"slide{slide_no}",
+        ))
+
+    # P-08: contrast on every declared foreground/background pair.
+    for slide in slides:
+        if not isinstance(slide, dict):
+            continue
+        for label, fg, bg in _collect_color_pairs(slide):
+            ratio = _contrast_ratio(fg, bg)
+            rule = slide.get("designrule", {}) if isinstance(slide, dict) else {}
+            is_large = bool(rule.get("large_text", False))
+            minimum = CONTRAST_LARGE_MIN if is_large else CONTRAST_NORMAL_MIN
+            if ratio < minimum:
+                defects.append(_issue(
+                    "P-08_CONTRAST",
+                    f"contrast {ratio:.2f}:1 below WCAG AA {minimum:g}:1 ({fg} on {bg})",
+                    node=label,
+                ))
+
+    # P-17: active-palette budget at the slide level (core <= 3, accent <= 1).
+    for slide in slides:
+        if not isinstance(slide, dict):
+            continue
+        slides_colors = _collect_slide_colors(slide)
+        if not slides_colors:
+            continue
+        slide_no = slide.get("id") or slide.get("slide") or "?"
+        core = [c for c in slides_colors if c not in _NEUTRAL_HEX]
+        accent = _collect_slide_accents(slide)
+        if len(core) > CORE_COLOR_BUDGET:
+            defects.append(_issue("P-17_CORE_BUDGET", f"slide uses {len(core)} non-neutral colors; budget {CORE_COLOR_BUDGET}", node=f"slide{slide_no}"))
+        if len(accent) > ACCENT_COLOR_BUDGET:
+            defects.append(_issue("P-17_ACCENT_BUDGET", f"slide uses {len(accent)} accent colors; budget {ACCENT_COLOR_BUDGET}", node=f"slide{slide_no}"))
+
+    return _report(len(defects) == 0, "CAP-DR-006", {
+        "violations": defects,
+        "violation_count": len(defects),
+        "rules_mapped": {k: v["tier"] for k, v in ANTISLOP_RULES.items()},
+    })
 
 
 # ---------------------------------------------------------------------------
@@ -514,6 +691,17 @@ TOOLS: dict[str, dict] = {
             "index": {"type": "string", "description": "optional gradient DB path"},
         }, "required": ["gradient_id"]},
     },
+    "cyberppt_design_rule_antislop_spec": {
+        "capability": "CAP-DR-006",
+        "description": "Antislop-pptx P-XX spec gate: P-01 focal declaration, P-08 WCAG AA contrast, P-15 dial well-formedness, P-17 palette budget. Content slop defers to check_content.",
+        "params": {
+            "type": "object",
+            "properties": {
+                "spec": {"type": "string", "description": "path to generation spec.json or an inline object (may carry a top-level 'antislop' block)"},
+            },
+            "required": ["spec"],
+        },
+    },
 }
 
 
@@ -523,6 +711,7 @@ IMPL = {
     "cyberppt_design_rule_check_content": _safe(_tool_check_content),
     "cyberppt_design_rule_dump_rulebank": _safe(_tool_dump_rulebank),
     "cyberppt_design_rule_hero_text_gradient": _safe(_tool_hero_text_gradient),
+    "cyberppt_design_rule_antislop_spec": _safe(_tool_antislop_spec),
 }
 
 

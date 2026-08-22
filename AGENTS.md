@@ -5,7 +5,7 @@
 **Branch:** main
 
 ## OVERVIEW
-Python stdlib-only MCP tooling layer for the CyberPPT PPT ecosystem. 12 MCP servers, 140 tools, 519 unittests. No third-party deps at module top-level; Pillow/numpy are optional and subprocess-isolated. Two-layer architecture: CyberPPT (Codex Skill, `SKILL.md` specs) calls into ppt-studio (deterministic Python backend).
+Python stdlib-only MCP tooling layer for the CyberPPT PPT ecosystem. 12 MCP servers, 150 tools, 575 unittests. No third-party deps at module top-level; Pillow/numpy are optional and subprocess-isolated. Two-layer architecture: CyberPPT (Codex Skill, `SKILL.md` specs) calls into ppt-studio (deterministic Python backend).
 
 ## STRUCTURE
 ```

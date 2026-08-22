@@ -24,7 +24,7 @@ skills/                         # spec layer; no .py files
 ├── map/              (4, CAP-MP) — map generation
 ├── icon/             (6, CAP-IC + CAP-GR) — icon & gradient / assets
 └── htmlppt/          (1, CAP-HT) — html-ppt design-system render
-    └── design/       (2, CAP-DR) — design-rule apply + hero text gradient
+    └── design/       (3, CAP-DR) — design-rule apply + hero text gradient + antislop P-XX spec gate
 ```
 
 ## SKILL.md TEMPLATE

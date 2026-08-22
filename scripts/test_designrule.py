@@ -81,21 +81,22 @@ BAD_SPEC = {
 
 
 class TestRegistry(unittest.TestCase):
-    def test_five_capabilities_registered(self):
+    def test_six_capabilities_registered(self):
         mod = load_server()
-        self.assertEqual(len(mod.TOOLS), 5)
+        self.assertEqual(len(mod.TOOLS), 6)
         caps = {m["capability"] for m in mod.TOOLS.values()}
-        self.assertEqual(caps, {"CAP-DR-001", "CAP-DR-002", "CAP-DR-003", "CAP-DR-004", "CAP-DR-005"})
+        self.assertEqual(caps, {"CAP-DR-001", "CAP-DR-002", "CAP-DR-003", "CAP-DR-004", "CAP-DR-005", "CAP-DR-006"})
 
-    def test_list_tools_has_five(self):
+    def test_list_tools_has_six(self):
         tools = list_tools_cli()
-        self.assertEqual(len(tools), 5)
+        self.assertEqual(len(tools), 6)
         expected = {
             "cyberppt_design_rule_pick_layout",
             "cyberppt_design_rule_check_visual",
             "cyberppt_design_rule_check_content",
             "cyberppt_design_rule_dump_rulebank",
             "cyberppt_design_rule_hero_text_gradient",
+            "cyberppt_design_rule_antislop_spec",
         }
         self.assertEqual(set(tools), expected)
 
@@ -198,6 +199,100 @@ class TestDumpRulebank(unittest.TestCase):
         self.assertIn("Inter", bank["typography"]["forbidden_fonts"])
         self.assertEqual(bank["hero"]["max_width_px"], 680)
         self.assertIn("181818", {c.lower() for c in bank["dark_background_whitelist"]})
+
+    def test_rulebank_exposes_antislop_mapping(self):
+        res = call_cli("cyberppt_design_rule_dump_rulebank", {})
+        antislop = res["detail"]["antislop"]
+        self.assertEqual(antislop["source"], "anti-slop/antislop-pptx.md")
+        self.assertIn("P-01", antislop["rules"])
+        self.assertIn("P-08", antislop["rules"])
+        self.assertIn("P-17", antislop["rules"])
+        self.assertEqual(antislop["palette_budget"]["core"], 3)
+        self.assertEqual(antislop["contrast_min"]["normal"], 4.5)
+
+
+class TestAntislopSpec(unittest.TestCase):
+    CLEAN = {
+        "antislop": {"dials": {"ENERGY": 2, "RHYTHM": 3, "MOTION": 1}},
+        "slides": [
+            {"id": 1, "designrule": {
+                "focal": "headline",
+                "foreground": "#050052",
+                "background": "#FFFFFF",
+                "accent": "#FFE600",
+                "on_accent": "#000000",
+            }},
+        ],
+    }
+
+    LOW_CONTRAST = {
+        "antislop": {"dials": {"ENERGY": 2, "RHYTHM": 3, "MOTION": 1}},
+        "slides": [
+            {"id": 1, "designrule": {
+                "focal": "headline",
+                "foreground": "#9CA3AF",
+                "background": "#FFFFFF",
+            }},
+        ],
+    }
+
+    def _tmp(self, data):
+        from tempfile import NamedTemporaryFile
+        f = NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump(data, f)
+        f.close()
+        self.addCleanup(Path(f.name).unlink, missing_ok=True)
+        return f.name
+
+    def test_clean_spec_passes(self):
+        res = call_cli("cyberppt_design_rule_antislop_spec", {"spec": self._tmp(self.CLEAN)})
+        self.assertTrue(res["passed"], res["detail"])
+        self.assertEqual(res["detail"]["violation_count"], 0)
+
+    def test_missing_focal_and_dials_flagged(self):
+        res = call_cli("cyberppt_design_rule_antislop_spec", {"spec": self._tmp({"slides": [{"id": 1, "designrule": {}}]})})
+        self.assertFalse(res["passed"])
+        codes = {v["code"] for v in res["detail"]["violations"]}
+        self.assertIn("P-15_DIALS_MISSING", codes)
+        self.assertIn("P-01_FOCAL_MISSING", codes)
+
+    def test_low_contrast_flagged(self):
+        res = call_cli("cyberppt_design_rule_antislop_spec", {"spec": self._tmp(self.LOW_CONTRAST)})
+        self.assertFalse(res["passed"])
+        codes = {v["code"] for v in res["detail"]["violations"]}
+        self.assertIn("P-08_CONTRAST", codes)
+
+    def test_invalid_dial_flagged(self):
+        spec = {"antislop": {"dials": {"ENERGY": 7, "RHYTHM": 2, "MOTION": 1}}, "slides": [{"id": 1, "designrule": {"focal": "x"}}]}
+        res = call_cli("cyberppt_design_rule_antislop_spec", {"spec": self._tmp(spec)})
+        self.assertFalse(res["passed"])
+        codes = {v["code"] for v in res["detail"]["violations"]}
+        self.assertIn("P-15_DIAL_INVALID", codes)
+
+    def test_palette_budget_flagged(self):
+        spec = {
+            "antislop": {"dials": {"ENERGY": 2, "RHYTHM": 1, "MOTION": 1}},
+            "slides": [{"id": 1, "designrule": {
+                "focal": "x",
+                "palette": {"core": ["#050052", "#8B1E1E", "#1F2937", "#0EA5E9", "#7C3AED"], "accent": ["#FFE600", "#FF0000"]},
+            }}],
+        }
+        res = call_cli("cyberppt_design_rule_antislop_spec", {"spec": self._tmp(spec)})
+        codes = {v["code"] for v in res["detail"]["violations"]}
+        self.assertIn("P-17_CORE_BUDGET", codes)
+        self.assertIn("P-17_ACCENT_BUDGET", codes)
+
+    def test_inproc_matches_cli(self):
+        mod = load_server()
+        cli = call_cli("cyberppt_design_rule_antislop_spec", {"spec": self._tmp(self.LOW_CONTRAST)})
+        inproc = mod.IMPL["cyberppt_design_rule_antislop_spec"]({"spec": self.LOW_CONTRAST})
+        self.assertEqual(len(cli["detail"]["violations"]), len(inproc["detail"]["violations"]))
+
+    def test_rules_mapped_surfaces_tiers(self):
+        res = call_cli("cyberppt_design_rule_antislop_spec", {"spec": self._tmp(self.CLEAN)})
+        mapped = res["detail"]["rules_mapped"]
+        self.assertEqual(mapped["P-01"], "hard")
+        self.assertEqual(mapped["P-17"], "quality")
 
 
 class TestHeroTextGradient(unittest.TestCase):

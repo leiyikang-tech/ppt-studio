@@ -224,6 +224,16 @@ CONSTRAINTS = {
         "docs": "禁止编造市场规模/增长率/排名/调研结果",
         "embed": ["invented_market_size", "fake_stat"],
     },
+    "dials-mismatch": {
+        "rule": "forbid",
+        "docs": "antislop-pptx 拨盘一致性：声明的 ENERGY/RHYTHM/MOTION 与幻灯片结构自相矛盾（如宣称 RHYTHM=3 变化却每页同构图）",
+        "embed": ["rhythm=3 but", "energy=3 but", "motion=3 but", "rhythm 3 but", "uniform deck but claim", "varying layouts but rhythm=1"],
+    },
+    "dials-absent": {
+        "rule": "forbid",
+        "docs": "生成前必须声明 antislop-pptx 三拨盘（ENERGY/RHYTHM/MOTION），否则无法核验 P-15；禁止无拨盘的整稿批处理",
+        "embed": ["no dials", "skip the dials", "without setting dials"],
+    },
 }
 
 ROUTES = ["generate-pptx", "create-template", "fill-native", "enhance-native"]

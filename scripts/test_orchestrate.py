@@ -241,6 +241,20 @@ class TestApplyConstraints(unittest.TestCase):
             result = call_tool(orch, "cyberppt_apply_constraints", {"target": str(f)})
             self.assertFalse(result["passed"])
 
+    def test_dials_mismatch_forbidden(self):
+        orch = load_orch()
+        result = call_tool(orch, "cyberppt_apply_constraints", {"plan": ["uniform deck but claim RHYTHM=3 movement"]})
+        self.assertFalse(result["passed"])
+        names = {v["constraint"] for v in result["detail"]["violations"]}
+        self.assertIn("dials-mismatch", names)
+
+    def test_dials_absent_forbidden(self):
+        orch = load_orch()
+        result = call_tool(orch, "cyberppt_apply_constraints", {"plan": ["generate the whole deck without setting dials"]})
+        self.assertFalse(result["passed"])
+        names = {v["constraint"] for v in result["detail"]["violations"]}
+        self.assertIn("dials-absent", names)
+
 
 class TestOrchestrateFlow(unittest.TestCase):
     def test_generate_flow(self):
