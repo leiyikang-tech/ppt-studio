@@ -113,6 +113,69 @@ def render_pptx(pptx_path: str, out_dir: str, ppi: float = RENDER_PPI) -> list[P
     return pngs
 
 
+def _find_iris() -> str:
+    """Resolve the iris binary (IRIS_BIN env, else PATH)."""
+    env = os.environ.get("IRIS_BIN", "").strip()
+    if env:
+        return env
+    p = shutil.which("iris")
+    if p:
+        return p
+    raise OSError("iris binary not found (set IRIS_BIN or install iris-screenshot)")
+
+
+def _html_to_url(path_src: str) -> str:
+    """Local HTML path → file:// URL iris can load (absolute, percent-encoded)."""
+    p = Path(path_src).resolve()
+    if not p.exists():
+        raise OSError(f"render source not found: {path_src}")
+    if p.suffix.lower() in (".html", ".htm"):
+        return p.as_uri()
+    # Already-a-URL (http/file/data) passed through verbatim.
+    if path_src.startswith(("http://", "https://", "file://")):
+        return path_src
+    raise ValueError(f"renderer=iris needs an .html file or URL, got: {path_src}")
+
+
+def render_html(html_or_url: str, out: str, ppi: float = RENDER_PPI,
+                chrome: str | None = None) -> list[Path]:
+    """Render an HTML slide / URL to PNG via iris+real Chrome.
+
+    Renders the full viewport at `ppi` in a 13.333×7.5 in canvas (the gate's
+    inch→px model: round(13.333*ppi) x round(7.5*ppi), scale 1) so the shared
+    assertion functions see exactly the same pixel geometry they see from
+    soffice. Returns a single-PNG list (the gate consumes pngs[slide_index]).
+    """
+    iris = _find_iris()
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    w = int(round(13.333 * ppi))
+    h = int(round(7.5 * ppi))
+    cmd = [iris, _html_to_url(html_or_url), "--out", str(out),
+           "--size", f"{w}x{h}", "--scale", "1"]
+    if chrome:
+        cmd += ["--chrome", chrome]
+    elif os.environ.get("IRIS_CHROME"):
+        cmd += ["--chrome", os.environ["IRIS_CHROME"]]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    if proc.returncode != 0 or not out.exists():
+        raise OSError(f"iris render failed: {(proc.stderr or proc.stdout)[-500:]}")
+    return [out]
+
+
+def _render(slides: list, src: str, out_dir: str, ppi: float,
+            *, renderer: str, chrome: str | None) -> list[Path]:
+    """Dispatch to the named rasterizer; both return per-slide PNG paths.
+
+    `iris` renders a single slide (one HTML/URL → one PNG); multi-slide HTML
+    decks are rendered per-file by the caller or extended later. `soffice`
+    renders a whole .pptx → one PNG per page.
+    """
+    if renderer == "iris":
+        return render_html(src, os.path.join(out_dir, "slide-1.png"), ppi, chrome)
+    return render_pptx(src, out_dir, ppi)
+
+
 def _load_pil():
     from PIL import Image  # optional dependency (allowed)
     return Image
@@ -326,10 +389,22 @@ def calibrate_bar_tolerance(png_path: str, bars: list[dict], ppi: float) -> floa
 def run_gate(spec: dict, pptx_path: str, *, strict: bool = False,
              ppi: float = RENDER_PPI, bar_tol: float = BAR_TOL,
              col_tol_in: float = COL_TOL_IN, dead_in: float = DEAD_IN,
-             palette: dict | None = None) -> dict:
-    """Full CAP-QG-017 gate. Returns the JSON report."""
+             palette: dict | None = None,
+             renderer: str = "soffice",
+             chrome: str | None = None) -> dict:
+    """Full CAP-QG-017 gate. Returns the JSON report.
+
+    `renderer` selects the rasterizer:
+      * "soffice" (default) — .pptx via LibreOffice→pdftoppm (historical path;
+        has ±a few px of renderer noise).
+      * "iris" — .html (or any URL) rendered by iris+real Chrome → PNG, shared
+        with the CLI/MCP capture engine. Chrome auto-detected unless `chrome`
+        (binary or a --no-sandbox wrapper) is given.
+    Both feed the identical assertion functions; only the pixel source differs.
+    """
     slides = spec.get("slides", [])
-    pngs = render_pptx(pptx_path, os.path.join(tempfile.mkdtemp(), "render"), ppi)
+    pngs = _render(slides, pptx_path, os.path.join(tempfile.mkdtemp(), "render"),
+                   ppi, renderer=renderer, chrome=chrome)
     checks = []
     warnings = []
     for si, slide in enumerate(slides):
@@ -410,9 +485,14 @@ def run_gate(spec: dict, pptx_path: str, *, strict: bool = False,
 def main(argv=None):
     ap = argparse.ArgumentParser(description="CAP-QG-017 rendered-slide geometry gate")
     ap.add_argument("spec", help="generation spec.json containing slides[].bars/columns/palette")
-    ap.add_argument("pptx", help="the .pptx to render and inspect")
+    ap.add_argument("source", metavar="PPTX|HTML",
+                    help="the .pptx (renderer=soffice) or .html/URL (renderer=iris) to render and inspect")
     ap.add_argument("--out", dest="out", help="write report JSON to this path")
     ap.add_argument("--strict", action="store_true", help="promote warnings to failures")
+    ap.add_argument("--renderer", choices=["soffice", "iris"], default="soffice",
+                    help="rasterizer: soffice (pptx) or iris+real Chrome (html/URL). Default soffice.")
+    ap.add_argument("--chrome", default=None,
+                    help="Chrome binary or a --no-sandbox wrapper; iris renderer only (IRIS_CHROME env default).")
     ap.add_argument("--ppi", type=float, default=RENDER_PPI)
     ap.add_argument("--bar-tol", type=float, default=None)
     ap.add_argument("--col-tol-in", type=float, default=None)
@@ -422,16 +502,19 @@ def main(argv=None):
     spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
     bar_tol = args.bar_tol if args.bar_tol is not None else BAR_TOL
     if args.calibrate == "bar":
-        pngs = render_pptx(args.pptx, os.path.join(tempfile.mkdtemp(), "cal"), args.ppi)
+        pngs = _render(spec.get("slides", []), args.source,
+                       os.path.join(tempfile.mkdtemp(), "cal"), args.ppi,
+                       renderer=args.renderer, chrome=args.chrome)
         slide = spec.get("slides", [{}])[0]
         bars = slide.get("bars", [])
         if not bars:
             ap.error("--calibrate bar requires slide[0].bars annotations")
         bar_tol = calibrate_bar_tolerance(str(pngs[0]), bars, args.ppi)
-    report = run_gate(spec, args.pptx, strict=args.strict, ppi=args.ppi,
+    report = run_gate(spec, args.source, strict=args.strict, ppi=args.ppi,
                       bar_tol=bar_tol,
                       col_tol_in=args.col_tol_in if args.col_tol_in is not None else COL_TOL_IN,
-                      dead_in=args.dead_in if args.dead_in is not None else DEAD_IN)
+                      dead_in=args.dead_in if args.dead_in is not None else DEAD_IN,
+                      renderer=args.renderer, chrome=args.chrome)
     if args.out:
         Path(args.out).write_text(json.dumps(report, ensure_ascii=False, indent=2),
                                   encoding="utf-8")

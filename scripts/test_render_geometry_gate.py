@@ -181,5 +181,57 @@ class TestCalibrate(unittest.TestCase):
         self.assertLessEqual(tol, 0.5)
 
 
+class TestIrisRenderer(unittest.TestCase):
+    """renderer=iris (real Chrome) path. Requires iris binary + a Chrome that
+    can launch (root containers need a --no-sandbox wrapper via IRIS_CHROME).
+    Branches on availability like the engine-dependent media tests."""
+
+    @staticmethod
+    def _spec_and_html():
+        import json
+        spec = {"slides": [{"bars": [
+            {"label": "A", "x": 0.5, "y": 1.2, "w": 4.0, "data": 90},
+            {"label": "B", "x": 0.5, "y": 2.2, "w": 4.0, "data": 40},
+            {"label": "C", "x": 0.5, "y": 3.2, "w": 4.0, "data": 70},
+        ]}]}
+        html = ("<!doctype html><html><head><meta charset='utf-8'><style>"
+                "html,body{margin:0;background:#fff;width:1280px;height:720px}"
+                ".bar{position:absolute;left:48px;height:12px;background:#1f2937}"
+                "#bA{top:115px;width:384px}#bB{top:211px;width:171px}#bC{top:307px;width:299px}"
+                "</style></head><body>"
+                "<div id='bA' class='bar'></div><div id='bB' class='bar'></div>"
+                "<div id='bC' class='bar'></div></body></html>")
+        return spec, html
+
+    def test_iris_renderer_measures_real_bars(self):
+        import json, os, shutil
+        g = load_gate()
+        if not (os.environ.get("IRIS_BIN") or shutil.which("iris")):
+            self.skipTest("iris binary not available")
+        spec, html = self._spec_and_html()
+        with tempfile.TemporaryDirectory() as t:
+            html_path = Path(t) / "slide.html"
+            html_path.write_text(html, encoding="utf-8")
+            png = g.render_html(str(html_path), str(Path(t) / "out.png"), 96)[0]
+            meas = g.extract_bar_extents(str(png), spec["slides"][0]["bars"], 96)
+        self.assertTrue(all(m["measurable"] for m in meas))
+        for m in meas:
+            self.assertAlmostEqual(m["width_in"], m["expected_in"], delta=0.05)
+
+    def test_iris_renderer_full_gate_strict_passes(self):
+        import json, os, shutil
+        g = load_gate()
+        if not (os.environ.get("IRIS_BIN") or shutil.which("iris")):
+            self.skipTest("iris binary not available")
+        spec, html = self._spec_and_html()
+        with tempfile.TemporaryDirectory() as t:
+            html_path = Path(t) / "slide.html"
+            html_path.write_text(html, encoding="utf-8")
+            rep = g.run_gate(spec, str(html_path), renderer="iris", strict=True)
+        self.assertTrue(rep["passed"])
+        self.assertEqual(rep["failure_count"], 0)
+        self.assertEqual(rep["render"]["pngs"][0].split("/")[-1], "slide-1.png")
+
+
 if __name__ == "__main__":
     unittest.main()

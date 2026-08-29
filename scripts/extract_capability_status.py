@@ -56,6 +56,7 @@ SERVERS = [
     "mcp_mapping",
     "mcp_htmlppt",
     "mcp_designrule",
+    "mcp_capture",
 ]
 
 # 已知真正产出产物的 server (调用底层编译器/脚本), 其余为契约存根
@@ -68,6 +69,7 @@ REAL_SERVERS = {
     "mcp_orchestrate": "编排决策引擎(意图→技能/引擎/模板路由, 冲突消解, 约束门, 决策日志)",
     "mcp_htmlppt": "html_ppt_engine.py(theme token 解析 + HTML 语义块→原生 OOXML) + svg_pptx_editable.py(每页可编辑原生形状,零 p:pic), 复刻 html-ppt(MIT) 36 主题 × 15 模板设计系统",
     "mcp_designrule": "ai-design-skills/landing-page-design 规则编码 → 确定性布局决策 + 视觉/内容断言(纯 stdlib,无外部依赖)",
+    "mcp_capture": "外壳到 iris(Rust CLI, 驱动真实 Chrome/CDP) → 可信网页/元素 PNG/JPEG/WebP; 供电 image_decompose(CAP-CG-012) 与真实 Chrome 渲染几何 QA",
 }
 
 # per-tool REAL 覆盖: 单个 server 内部分工具接入真实渲染引擎 (server 级默认 STUB 时用)
@@ -91,6 +93,9 @@ REAL_TOOLS = {
         "cyberppt_render_mermaid": "本地 mermaid 解析 → 真实 SVG 流程图",
         "cyberppt_render_d2": "d2 二进帧 → 真实 SVG (dagre 布局)",
         "cyberppt_render_plantuml": "plantuml.jar → 真实 SVG (Java 渲染)",
+    },
+    "mcp_capture": {
+        "cyberppt_capture_page": "真实 Chrome 网页/元素捕获 (iris → PNG/JPEG/WebP), 确定性等待字体/图片/动画/懒加载",
     },
     "mcp_infovisual": {
         "cyberppt_create_infographic": "本地 SVG 信息图 (list 模板, 16:9)",
