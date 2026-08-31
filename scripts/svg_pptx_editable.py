@@ -49,8 +49,9 @@ def _color(attr: str | None, dflt: str = "1D4ED8") -> str:
     return m.group(1).upper() if m else dflt
 
 
-def _fill_xml(fill: str) -> str:
-    return f'<a:solidFill><a:srgbClr val="{_color(fill)}"/></a:solidFill>'
+def _fill_xml(fill: str, opacity: float | None = None) -> str:
+    alpha = f'<a:alpha val="{int(opacity * 100000)}"/>' if opacity is not None and opacity < 1 else ""
+    return f'<a:solidFill><a:srgbClr val="{_color(fill)}">{alpha}</a:srgbClr></a:solidFill>'
 
 
 def _ln_xml(stroke: str | None, sw: float | None) -> str:
@@ -89,25 +90,26 @@ def _sp_close() -> str:
 # --------------------------------------------------------------------------
 
 def _rect_sp(sid: int, x: float, y: float, w: float, h: float, fill: str | None,
-             stroke: str | None, sw: float | None, rx: float | None) -> str:
+             stroke: str | None, sw: float | None, rx: float | None,
+             opacity: float | None = None) -> str:
     geom = '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>' if not rx else (
         '<a:prstGeom prst="roundRect"><a:avLst>'
         f'<a:gd name="adj" fmla="val {int(rx * 100000)}"/></a:avLst></a:prstGeom>'
     )
     return (
         _sp_open(sid, f"rect{sid}", x, y, w, h)
-        + _fill_xml(fill or "#FFFFFF") + _ln_xml(stroke, sw) + geom + "</p:spPr>"
+        + _fill_xml(fill or "#FFFFFF", opacity) + _ln_xml(stroke, sw) + geom + "</p:spPr>"
         + f'<p:txBody>{_tx_body([])}</p:txBody>'
         + _sp_close()
     )
 
 
 def _ellipse_sp(sid: int, cx: float, cy: float, rx: float, ry: float, fill: str | None,
-                stroke: str | None, sw: float | None) -> str:
+                stroke: str | None, sw: float | None, opacity: float | None = None) -> str:
     x, y = cx - rx, cy - ry
     return (
         _sp_open(sid, f"ellipse{sid}", x, y, 2 * rx, 2 * ry)
-        + _fill_xml(fill or "#FFFFFF") + _ln_xml(stroke, sw)
+        + _fill_xml(fill or "#FFFFFF", opacity) + _ln_xml(stroke, sw)
         + '<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom></p:spPr>'
         + f'<p:txBody>{_tx_body([])}</p:txBody>'
         + _sp_close()
@@ -134,7 +136,7 @@ def _line_sp(sid: int, x1: float, y1: float, x2: float, y2: float, stroke: str, 
 
 
 def _path_sp(sid: int, d: str, fill: str | None, stroke: str | None, sw: float | None,
-             scale: float) -> str:
+             scale: float, opacity: float | None = None) -> str:
     bridge = importlib.util.spec_from_file_location("svg_bridge", SCRIPTS_DIR / "svg_drawingml_bridge.py")
     mod = importlib.util.module_from_spec(bridge)
     import sys
@@ -145,7 +147,36 @@ def _path_sp(sid: int, d: str, fill: str | None, stroke: str | None, sw: float |
         return ""
     return (
         _sp_open(sid, f"path{sid}", 0, 0, 2160000, 2160000)
-        + _fill_xml(fill or "#94A3B8") + _ln_xml(stroke, sw)
+        + _fill_xml(fill or "#94A3B8", opacity) + _ln_xml(stroke, sw)
+        + cust + "</p:spPr>"
+        + f'<p:txBody>{_tx_body([])}</p:txBody>'
+        + _sp_close()
+    )
+
+
+def _polygon_sp(sid: int, pts: list[tuple[float, float]], fill: str | None,
+                stroke: str | None, sw: float | None, scale: float,
+                opacity: float | None = None) -> str:
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    xmin, xmax = min(xs), max(xs)
+    ymin, ymax = min(ys), max(ys)
+    w, h = (xmax - xmin) or 1, (ymax - ymin) or 1
+    segs = []
+    for i, (px, py) in enumerate(pts):
+        nx = int((px - xmin) / w * 100000)
+        ny = int((py - ymin) / h * 100000)
+        tag = "moveTo" if i == 0 else "lnTo"
+        segs.append(f'<a:{tag}><a:pt x="{nx}" y="{ny}"/></a:{tag}>')
+    cust = (
+        '<a:custGeom xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/>'
+        f'<a:rect l="0" t="0" r="100000" b="100000"/><a:pathLst><a:path w="100000" h="100000">'
+        + "".join(segs) + '<a:close/></a:path></a:pathLst></a:custGeom>'
+    )
+    return (
+        _sp_open(sid, f"polygon{sid}", xmin * scale, ymin * scale, w * scale, h * scale)
+        + _fill_xml(fill or "#94A3B8", opacity) + _ln_xml(stroke, sw)
         + cust + "</p:spPr>"
         + f'<p:txBody>{_tx_body([])}</p:txBody>'
         + _sp_close()
@@ -172,16 +203,43 @@ def _text_sp(sid: int, x: float, y: float, font_size: float, fill: str | None,
 # SVG walker
 # --------------------------------------------------------------------------
 
-def compile_svg_to_shapes(svg: str, scale: float = 12700) -> list[str]:
+_CSSVAR_RE = re.compile(r"var\((--[a-zA-Z0-9_-]+)\)")
+
+
+def _resolve_css_vars(attrval: str, css_vars: dict[str, str]) -> str:
+    def _sub(m: re.Match[str]) -> str:
+        return css_vars.get(m.group(1), "#94A3B8")
+    return _CSSVAR_RE.sub(_sub, attrval)
+
+
+def extract_css_vars(html: str) -> dict[str, str]:
+    """从 HTML <style> 里收集 --name: #hex 变量，供 var() 颜色还原。"""
+    out = {}
+    for m in re.finditer(r"--([a-zA-Z0-9_-]+):\s*(#[0-9a-fA-F]{3,8})\b", html):
+        out[f"--{m.group(1)}"] = m.group(2)
+    return out
+
+
+def compile_svg_to_shapes(svg: str, scale: float = 12700, css_vars: dict[str, str] | None = None) -> list[str]:
+    css_vars = css_vars or {}
     shapes = []
     sid = 2
     tokens = re.findall(
-        r"<(rect|circle|ellipse|line|text|path)((?:\s+[a-zA-Z0-9:_-]+=\"[^\"]*\")*)\s*(?:/>|>([^<]*)</\1>)",
+        r"<(rect|circle|ellipse|line|text|path|polygon|polyline)((?:\s+[a-zA-Z0-9:_-]+=\"[^\"]*\")*)\s*(?:/>|>([^<]*)</\1>)",
         svg,
     )
     if not tokens:
-        tokens = [(t, a, "") for t, a in re.findall(r"<(rect|circle|ellipse|line|text|path)\s+([^>]*?)/?>", svg)]
+        tokens = [(t, a, "") for t, a in re.findall(
+            r"<(rect|circle|ellipse|line|text|path|polygon|polyline)\s+([^>]*?)/?>", svg)]
     attr_re = re.compile(r"([a-zA-Z0-9:_-]+)=\"([^\"]*)\"")
+
+    def _op(attrs: dict[str, str]) -> float | None:
+        o = attrs.get("opacity") or attrs.get("fill-opacity")
+        return float(o) if o else None
+
+    def _fill(attrs: dict[str, str]) -> str | None:
+        f = attrs.get("fill")
+        return _resolve_css_vars(f, css_vars) if f else None
 
     for tag, attrstr, inner in tokens:
         attrs = {k: v for k, v in attr_re.findall(attrstr)}
@@ -191,7 +249,8 @@ def compile_svg_to_shapes(svg: str, scale: float = 12700) -> list[str]:
             sw = float(attrs["stroke-width"]) if attrs.get("stroke-width") else None
             rx = float(attrs["rx"]) if attrs.get("rx") else None
             sp = _rect_sp(sid, x * scale, y * scale, w * scale, h * scale,
-                          attrs.get("fill"), attrs.get("stroke"), sw, rx)
+                          _fill(attrs), _resolve_css_vars(attrs.get("stroke", ""), css_vars) or None,
+                          sw, rx, _op(attrs))
             shapes.append(sp)
             sid += 1
         elif tag in ("circle", "ellipse"):
@@ -202,7 +261,8 @@ def compile_svg_to_shapes(svg: str, scale: float = 12700) -> list[str]:
                 rx, ry = float(attrs.get("rx", 0)), float(attrs.get("ry", 0))
             sw = float(attrs["stroke-width"]) if attrs.get("stroke-width") else None
             sp = _ellipse_sp(sid, cx * scale, cy * scale, rx * scale, ry * scale,
-                             attrs.get("fill"), attrs.get("stroke"), sw)
+                             _fill(attrs), _resolve_css_vars(attrs.get("stroke", ""), css_vars) or None,
+                             sw, _op(attrs))
             shapes.append(sp)
             sid += 1
         elif tag == "line":
@@ -210,13 +270,26 @@ def compile_svg_to_shapes(svg: str, scale: float = 12700) -> list[str]:
             x2, y2 = float(attrs.get("x2", 0)), float(attrs.get("y2", 0))
             sw = float(attrs.get("stroke-width", 2))
             sp = _line_sp(sid, x1 * scale, y1 * scale, x2 * scale, y2 * scale,
-                          attrs.get("stroke", "334155"), sw)
+                          _resolve_css_vars(attrs.get("stroke", "334155"), css_vars), sw)
             shapes.append(sp)
             sid += 1
-        elif tag == "path":
-            d = attrs.get("d", "")
-            sp = _path_sp(sid, d, attrs.get("fill"), attrs.get("stroke"),
-                          float(attrs["stroke-width"]) if attrs.get("stroke-width") else None, 1)
+        elif tag in ("path", "polygon", "polyline"):
+            if tag == "path":
+                d = attrs.get("d", "")
+                sp = _path_sp(sid, d, _fill(attrs),
+                              _resolve_css_vars(attrs.get("stroke", ""), css_vars) or None,
+                              float(attrs["stroke-width"]) if attrs.get("stroke-width") else None,
+                              1, _op(attrs))
+            else:
+                pts = []
+                for px, py in re.findall(r"([-\d.e]+)[,\s]+([-\d.e]+)", attrs.get("points", "")):
+                    pts.append((float(px), float(py)))
+                if len(pts) < 3:
+                    continue
+                sp = _polygon_sp(sid, pts, _fill(attrs),
+                                 _resolve_css_vars(attrs.get("stroke", ""), css_vars) or None,
+                                 float(attrs["stroke-width"]) if attrs.get("stroke-width") else None,
+                                 scale, _op(attrs))
             if sp:
                 shapes.append(sp)
                 sid += 1
@@ -227,7 +300,7 @@ def compile_svg_to_shapes(svg: str, scale: float = 12700) -> list[str]:
             anchor = attrs.get("text-anchor", "start")
             text = inner.strip() if inner else ""
             sp = _text_sp(sid, float(attrs.get("x", 0)) * scale, float(attrs.get("y", 0)) * scale,
-                          font_size, fill, bold, anchor, text)
+                          font_size, _resolve_css_vars(fill, css_vars) if fill else None, bold, anchor, text)
             shapes.append(sp)
             sid += 1
     return shapes
