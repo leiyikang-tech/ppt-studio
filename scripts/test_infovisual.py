@@ -48,9 +48,10 @@ class TestRegistry(unittest.TestCase):
             "cyberppt_create_science_figure", "cyberppt_validate_science_figure", "cyberppt_search_bioicon",
             "cyberppt_sync_bioicon", "cyberppt_create_drawio", "cyberppt_embed_science_figure",
             "cyberppt_update_infographic_template", "cyberppt_create_molecule",
+            "cyberppt_scene_infographic",
         }
         self.assertTrue(expected.issubset(set(iv.TOOLS)))
-        self.assertEqual(len(iv.TOOLS), 17)
+        self.assertEqual(len(iv.TOOLS), 18)
 
     def test_list_tools_output(self):
         iv = load_iv()
@@ -58,7 +59,7 @@ class TestRegistry(unittest.TestCase):
         with redirect_stdout(buf):
             self.assertEqual(iv.cmd_list_tools(), 0)
         tools = json.loads(buf.getvalue())
-        self.assertEqual(len(tools), 17)
+        self.assertEqual(len(tools), 18)
 
     def test_every_tool_valid_report_shape(self):
         iv = load_iv()
@@ -396,6 +397,52 @@ class TestMoleculeCreate(unittest.TestCase):
         import xml.etree.ElementTree as ET
         ET.fromstring(r["detail"]["svg"])
         self.assertTrue(r["passed"])
+
+
+class TestSceneInfographic(unittest.TestCase):
+    """CAP-IG-011: Epic scene (HTML/SVG) -> editable PPTX + optional raster gate."""
+
+    def _svg_scene(self) -> str:
+        return ('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200">'
+                '<rect x="10" y="10" width="120" height="60" fill="#1d4ed8"/>'
+                '<polygon points="160,140 220,140 190,90" fill="#f472b6"/>'
+                '<text x="30" y="100" font-size="16">s</text></svg>')
+
+    def _html(self) -> str:
+        var = "--brand: #1d4ed8"
+        return (f"<html><head><style>:root{{{var}}}</style></head><body>"
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200">'
+                f'<rect x="10" y="10" width="120" height="60" fill="var(--brand)"/>'
+                f"</svg></body></html>")
+
+    def test_missing_args_fail(self):
+        iv = load_iv()
+        self.assertFalse(call_tool(iv, "cyberppt_scene_infographic", {})["passed"])
+
+    def test_svg_writes_editable_pptx(self):
+        iv = load_iv()
+        with tempfile.TemporaryDirectory() as td:
+            svg = Path(td) / "scene.svg"
+            svg.write_text(self._svg_scene(), encoding="utf-8")
+            out = Path(td) / "scene.pptx"
+            r = call_tool(iv, "cyberppt_scene_infographic",
+                          {"source": str(svg), "output": str(out), "gate": False})
+            self.assertTrue(r["passed"])
+            self.assertEqual(r["detail"]["editable_shapes"], 3)  # rect + polygon + text
+            self.assertTrue(out.exists() and out.stat().st_size > 0)
+
+    def test_html_resolves_css_vars(self):
+        iv = load_iv()
+        with tempfile.TemporaryDirectory() as td:
+            html = Path(td) / "scene.html"
+            html.write_text(self._html(), encoding="utf-8")
+            out = Path(td) / "scene.pptx"
+            r = call_tool(iv, "cyberppt_scene_infographic",
+                          {"source": str(html), "output": str(out), "gate": False})
+            self.assertTrue(r["passed"])
+            self.assertGreaterEqual(r["detail"]["css_vars_resolved"], 1)
+            # html has ONE svg -> 1 rect shape
+            self.assertEqual(r["detail"]["editable_shapes"], 1)
 
 
 if __name__ == "__main__":

@@ -14,6 +14,7 @@ Tools:
     CAP-IG-007  infographic_stylize            choose a stylization engine
     CAP-IG-008  infographic_edit               validate an edit op
     CAP-IG-009  infographic_embed              plan PPTX embedding
+    CAP-IG-011  cyberppt_scene_infographic     Epic scene -> editable PPTX + gate
     CAP-SC-001  science_figure_create          build a science-figure spec
     CAP-SC-002  science_figure_validate        run Scipilot QA checks
     CAP-SC-003  bioicon_search                 search bioicons index
@@ -39,6 +40,7 @@ import mcp_common as common
 
 import engine_host as eh
 import svg_pptx_editable as svgpptx
+import svg_to_pptx as s2p
 
 SCHEMA = "cyberppt.infovisual.v1"
 
@@ -124,6 +126,15 @@ TOOLS = {
             "library": {"type": "string", "description": "模板库目录(缺省 ./infographic_templates)"},
             "template": {"type": "object", "description": "模板定义 JSON"},
         }, "required": ["name", "template"]},
+    },
+    "cyberppt_scene_infographic": {
+        "capability": "CAP-IG-011",
+        "description": "Convert an Epic scene (self-contained HTML or SVG) into an editable PPTX via the SVG->DrawingML bridge; optional raster gate.",
+        "params": {"type": "object", "properties": {
+            "source": {"type": "string", "description": "Epic scene path: a self-contained .html or a bare .svg"},
+            "output": {"type": "string", "description": "output .pptx path"},
+            "gate": {"type": "boolean", "description": "render deck to PNG and gate it non-blank (default true)"},
+        }, "required": ["source", "output"]},
     },
     "cyberppt_create_science_figure": {
         "capability": "CAP-SC-001",
@@ -370,6 +381,34 @@ def _tool_update_infographic_template(args: dict) -> dict:
 
 def _slug(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]+", "-", name.strip().lower()) or "template"
+
+
+def _tool_scene_infographic(args: dict) -> dict:
+    """CAP-IG-011: Epic scene (HTML/SVG) -> editable PPTX via SVG->DrawingML bridge."""
+    source = _path_arg(str(args.get("source", "")))
+    out = str(args.get("output", "") or "")
+    do_gate = bool(args.get("gate", True))
+    if not source or not out:
+        raise ValueError("source 与 output 必填")
+    svg, css_vars = s2p.read_scene(Path(source))
+    shapes = svgpptx.compile_svg_to_shapes(svg, css_vars=css_vars)
+    svgpptx.build_editable_deck([{"shapes": shapes}], out)
+    detail = {
+        "source": source,
+        "pptx": out,
+        "editable_shapes": len(shapes),
+        "css_vars_resolved": len(css_vars),
+        "mode": "editable-shapes",
+    }
+    if do_gate:
+        gate_dir = Path(out).parent / f"{Path(out).stem}.gate"
+        png = s2p.soffice_render(Path(out), gate_dir)
+        if png:
+            ink = s2p.png_ink_ratio(png)
+            detail["render_png"] = str(png)
+            detail["render_ink_ratio"] = round(ink, 4)
+            detail["render_ok"] = ink > 0.0005
+    return _report(True, "CAP-IG-011", detail)
 
 
 def _tool_science_figure_create(args: dict) -> dict:
@@ -633,6 +672,7 @@ IMPL = {
     "cyberppt_edit_infographic": _safe(_tool_infographic_edit),
     "cyberppt_embed_infographic": _safe(_tool_infographic_embed),
     "cyberppt_update_infographic_template": _safe(_tool_update_infographic_template),
+    "cyberppt_scene_infographic": _safe(_tool_scene_infographic),
     "cyberppt_create_science_figure": _safe(_tool_science_figure_create),
     "cyberppt_validate_science_figure": _safe(_tool_science_figure_validate),
     "cyberppt_search_bioicon": _safe(_tool_bioicon_search),

@@ -29,6 +29,7 @@ scripts/
   mcp_assets.py            # 图标/表格 CAP-IC / CAP-TB + 渐变库 CAP-GR
   mcp_designrule.py        # 设计规则 CAP-DR（含 hero 文字渐变安全选色）
   render_geometry_gate.py  # CAP-QG-017 渲染几何门控（soffice→PNG 真实像素断言）
+  svg_to_pptx.py           # EpicInfographics × 本仓融合桥 CLI：HTML/SVG 场景→可编辑 PPTX（含非空门禁）
   image_decompose.py       # CAP-CG-012 图片分解→IR→spec（图像→可编辑 PPTX 前置）
 skills/                    # 每能力域的 SKILL.md（Skill 形态）
 docs/                      # 配置需求 / 实现状态矩阵 / spec 样例
@@ -72,6 +73,36 @@ python scripts/image_decompose.py in.png --out ir.json --spec spec.json
 
 # 整稿风格转换（CAP-TM-010，经 MCP 接口层调用）
 python scripts/mcp_interface.py --tool cyberppt_restyle_deck --args '{"src":"deck.pptx","style":{"palette":{"dk2":"8B1E1E"}},"map_colors":{"#050052":"#8B1E1E"}}'
+
+# EpicInfographics × ppt-studio 融合（P1 / P2）
+#  Epic 场景（自包含 HTML 或裸 SVG）→ 可编辑 PPTX，可选 soffice→PNG 非空门禁
+python scripts/svg_to_pptx.py scene.html out.pptx --render-png gate_dir/ --report report.json
+#  MCP 工具（CAP-IG-011）同一路径
+python scripts/mcp_infovisual.py call --tool cyberppt_scene_infographic --args '{"source":"scene.html","output":"out.pptx"}'
+```
+
+## EpicInfographics 融合（P1 / P2 / R1）
+
+两项目为近正交互补，非竞争者。Epic 的强项（场景构图、字形级门禁、自审、动效）恰是
+本仓信息图域的短板（AntV 模板卡片网格）；本仓的强项（可编辑 PPTX/PDF 交付、渲染后像素
+断言）恰是 Epic 的短板（需 Chromium+ffmpeg，单图输出）。融合基于链路拼接而非代码合并：
+
+- **桥** = `svg_pptx_editable`（SVG→DrawingML 可编辑 shapes，M/L/H/V/C/S/Q/T/A/Z 全命令）。
+  M0 已用 Epic 真实场景（attention-spotlight，84 元素）验证：77→85 可编辑 shapes，渲染
+  非白像素 1.29%→4.84%，CSS 变量 0→11 还原。
+- **P1** = `cyberppt_scene_infographic`（CAP-IG-011）：把 Epic 场景引擎产出的 HTML/SVG 经桥
+  落成可编辑 PPTX，并可选跑 soffice 渲染像素门禁。
+- **P2** = `svg_to_pptx.py` CLI + Epic `render.mjs --pptx` 侧出口：Epic 渲染后经子进程契约
+  调此桥（Epic 保持纯 ESM，本仓保持 Python，零代码合并）。
+- **R1** = 桥内嵌的渲染后非空像素门禁：PPTX 经 soffice 回栅格化，断言非白像素占比 > 阈值，
+  使 "向量真画出来了" 被验证而非假设（一笔手写 zlib 解码会误读 filtered scanline，故用
+  Pillow——与 render_geometry_gate 同源的 optional 依赖）。
+- 已知桥局限（P1 须处理）：`polygon` 现受支持；`defs`/`use` 复用、渐变/深色背景
+  （HTML CSS 不在 SVG 内）不保留——大气层降级为嵌入图 + 可编辑覆盖。
+
+验证（从 `scripts/` 目录运行，MCP 类测试需同目录以便 sibling import）：
+```bash
+python -m unittest test_svg_editable test_infovisual    # 71 项，含新增 fusion 增强 + P1 用例
 ```
 
 ## 状态

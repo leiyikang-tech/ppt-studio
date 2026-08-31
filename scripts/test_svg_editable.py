@@ -158,5 +158,38 @@ class TestBuildFromSvgFiles(unittest.TestCase):
         self.assertGreater(r["shapes"], 0)
 
 
+class TestFusionEnhancements(unittest.TestCase):
+    """Polygon/polyline + CSS-var color + opacity (M0 bridge enhancements)."""
+
+    def test_polygon_compiled_to_custGeom(self):
+        svg = ('<svg width="200" height="200">'
+               '<polygon points="10,10 190,10 100,180" fill="#f472b6"/></svg>')
+        shapes = svgpptx.compile_svg_to_shapes(svg)
+        poly = next(s for s in shapes if 'name="polygon' in s)
+        self.assertIn("<a:custGeom", poly)
+        self.assertIn("<a:pt x=", poly)
+
+    def test_css_var_resolved_when_table_provided(self):
+        svg = ('<svg width="100" height="100">'
+               '<rect x="0" y="0" width="50" height="50" fill="var(--brand)"/></svg>')
+        # without table, var() is unresolved -> fallback fill (94A3B8)
+        bare = svgpptx.compile_svg_to_shapes(svg)
+        self.assertTrue(any('val="94A3B8"' in sh for sh in bare))
+        # with table, resolves to the real hex (keys carry the `--` prefix)
+        shaped = svgpptx.compile_svg_to_shapes(svg, css_vars={"--brand": "#1d4ed8"})
+        self.assertTrue(any('val="1D4ED8"' in sh for sh in shaped))
+
+    def test_opacity_emits_alpha(self):
+        svg = ('<svg width="100" height="100">'
+               '<rect x="0" y="0" width="50" height="50" fill="#1d4ed8" opacity="0.5"/></svg>')
+        shapes = svgpptx.compile_svg_to_shapes(svg)
+        self.assertIn("<a:alpha val=", "".join(shapes))
+
+    def test_extract_css_vars_from_html(self):
+        css = svgpptx.extract_css_vars("<style>:root{--a:#2B8CC4; --b:#f00}</style>")
+        self.assertEqual(css.get("--a"), "#2B8CC4")
+        self.assertEqual(css.get("--b"), "#f00")
+
+
 if __name__ == "__main__":
     unittest.main()
